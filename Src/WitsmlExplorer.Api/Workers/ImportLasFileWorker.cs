@@ -51,14 +51,22 @@ namespace WitsmlExplorer.Api.Workers
         public override async Task<(WorkerResult, RefreshAction)> Execute(ImportLasFileJob job, CancellationToken? cancellationToken = null)
         {
             string owner = job.JobInfo?.Username;
+            ImportProgress progress = new();
             try
             {
-                return await Import(job, owner, cancellationToken ?? CancellationToken.None);
+                return await Import(job, owner, progress, cancellationToken ?? CancellationToken.None);
             }
             catch (Exception ex) when (ex is LogUploadException or InvalidDataException)
             {
                 Logger.LogError("Job failed: {jobDescription}. {Message}", job.Description(), ex.Message);
-                return (new WorkerResult(GetTargetWitsmlClientOrThrow().GetServerHostname(), false, "Failed to import LAS file", ex.Message), null);
+                Uri hostname = GetTargetWitsmlClientOrThrow().GetServerHostname();
+                if (!progress.LogMutated)
+                {
+                    return (new WorkerResult(hostname, false, "Failed to import LAS file", ex.Message), null);
+                }
+                RefreshObjects refreshAction = CreateLogRefresh(hostname, job);
+                string message = $"Failed to import LAS file after partially updating the log ({progress.ImportedRows} rows imported)";
+                return (new WorkerResult(hostname, false, message, ex.Message), refreshAction);
             }
             finally
             {
@@ -66,7 +74,7 @@ namespace WitsmlExplorer.Api.Workers
             }
         }
 
-        private async Task<(WorkerResult, RefreshAction)> Import(ImportLasFileJob job, string owner, CancellationToken cancellationToken)
+        private async Task<(WorkerResult, RefreshAction)> Import(ImportLasFileJob job, string owner, ImportProgress progress, CancellationToken cancellationToken)
         {
             Uri hostname = GetTargetWitsmlClientOrThrow().GetServerHostname();
             string wellUid = job.TargetLog.WellUid;
@@ -102,6 +110,7 @@ namespace WitsmlExplorer.Api.Workers
                     Logger.LogError("Job failed: {jobDescription}. Failed to add missing mnemonics", job.Description());
                     return (new WorkerResult(hostname, false, "Failed to add missing mnemonics", addMnemonicsResult.Reason, witsmlLog.GetDescription()), null);
                 }
+                progress.LogMutated = true;
             }
 
             string mnemonicList = string.Join(CommonConstants.DataSeparator, columns.Select(c => c.Mnemonic));
@@ -111,7 +120,6 @@ namespace WitsmlExplorer.Api.Workers
 
             List<WitsmlData> batch = new();
             long batchBytes = 0;
-            long importedRows = 0;
             int batchNumber = 0;
             foreach (string[] row in reader.ReadRows())
             {
@@ -130,10 +138,10 @@ namespace WitsmlExplorer.Api.Workers
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     (QueryResult result, int written) = await WriteRows(witsmlLog, batch, mnemonicList, unitList, limits);
-                    importedRows += written;
+                    progress.AddWrittenRows(written);
                     if (!result.IsSuccessful)
                     {
-                        return BatchFailed(job, witsmlLog, result, importedRows, batchNumber);
+                        return BatchFailed(job, witsmlLog, result, progress, batchNumber);
                     }
                     batchNumber++;
                     batch = new List<WitsmlData>();
@@ -148,17 +156,17 @@ namespace WitsmlExplorer.Api.Workers
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 (QueryResult result, int written) = await WriteRows(witsmlLog, batch, mnemonicList, unitList, limits);
-                importedRows += written;
+                progress.AddWrittenRows(written);
                 if (!result.IsSuccessful)
                 {
-                    return BatchFailed(job, witsmlLog, result, importedRows, batchNumber);
+                    return BatchFailed(job, witsmlLog, result, progress, batchNumber);
                 }
             }
             ReportProgress(job, 1.0);
 
-            Logger.LogInformation("{JobType} - Job successful. Imported {Rows} rows", GetType().Name, importedRows);
+            Logger.LogInformation("{JobType} - Job successful. Imported {Rows} rows", GetType().Name, progress.ImportedRows);
             RefreshObjects refreshAction = new(hostname, wellUid, wellboreUid, EntityType.Log, logUid);
-            WorkerResult workerResult = new(hostname, true, $"Imported {importedRows} rows from {upload.FileName} for mnemonics: {string.Join(", ", columns.Select(c => c.Mnemonic))}, for log: {logUid}");
+            WorkerResult workerResult = new(hostname, true, $"Imported {progress.ImportedRows} rows from {upload.FileName} for mnemonics: {string.Join(", ", columns.Select(c => c.Mnemonic))}, for log: {logUid}");
             return (workerResult, refreshAction);
         }
 
@@ -253,14 +261,35 @@ namespace WitsmlExplorer.Api.Workers
             return result;
         }
 
-        private (WorkerResult, RefreshAction) BatchFailed(ImportLasFileJob job, WitsmlLog witsmlLog, QueryResult result, long importedRows, int batchNumber)
+        private (WorkerResult, RefreshAction) BatchFailed(ImportLasFileJob job, WitsmlLog witsmlLog, QueryResult result, ImportProgress progress, int batchNumber)
         {
             Logger.LogError("Job failed: {jobDescription}. Failed import at batch {BatchNumber} after {Attempts} attempts", job.Description(), batchNumber, MaxUpdateAttempts);
             Uri hostname = GetTargetWitsmlClientOrThrow().GetServerHostname();
-            RefreshObjects refreshAction = importedRows > 0
-                ? new RefreshObjects(hostname, job.TargetLog.WellUid, job.TargetLog.WellboreUid, EntityType.Log, job.TargetLog.Uid)
-                : null;
-            return (new WorkerResult(hostname, false, $"Failed to import curve data from row: {importedRows}", result.Reason, witsmlLog.GetDescription()), refreshAction);
+            RefreshObjects refreshAction = progress.LogMutated ? CreateLogRefresh(hostname, job) : null;
+            return (new WorkerResult(hostname, false, $"Failed to import curve data from row: {progress.ImportedRows}", result.Reason, witsmlLog.GetDescription()), refreshAction);
+        }
+
+        private static RefreshObjects CreateLogRefresh(Uri hostname, ImportLasFileJob job)
+        {
+            return new RefreshObjects(hostname, job.TargetLog.WellUid, job.TargetLog.WellboreUid, EntityType.Log, job.TargetLog.Uid);
+        }
+
+        /// <summary>
+        /// Tracks whether the target log has been changed, so a failure after a partial import still refreshes cached log metadata.
+        /// </summary>
+        private sealed class ImportProgress
+        {
+            public bool LogMutated { get; set; }
+            public long ImportedRows { get; private set; }
+
+            public void AddWrittenRows(int written)
+            {
+                ImportedRows += written;
+                if (written > 0)
+                {
+                    LogMutated = true;
+                }
+            }
         }
 
         private static void ReportProgress(ImportLasFileJob job, double progress)

@@ -188,11 +188,61 @@ namespace WitsmlExplorer.Api.Tests.Workers
             }, WitsmlLog.WITSML_INDEX_TYPE_DATE_TIME);
             ImportLasFileJob job = CreateJob() with { DateTimeFormat = "dd/MM/yyyy hh:mm" };
 
-            (WorkerResult result, RefreshAction _) = await _worker.Execute(job);
+            (WorkerResult result, RefreshAction refresh) = await _worker.Execute(job);
 
             Assert.False(result.IsSuccess);
             Assert.Contains("dd/MM/yyyy hh:mm", result.Reason);
+            Assert.Null(refresh);
             _witsmlClient.Verify(client => client.UpdateInStoreAsync(It.IsAny<WitsmlLogs>()), Times.Never);
+        }
+
+        [Fact]
+        public async Task Execute_ParseFailsAfterMnemonicsAdded_ReturnsLogRefresh()
+        {
+            const string timeLasContent = @"~V
+ VERS. 2.0 :
+ WRAP. NO :
+~C
+ DEPT.
+ GR  .GAPI :
+ GR2 .API :
+~A
+""03/04/2024 01:00 PM"" 1 2
+";
+            SetUpUpload(timeLasContent);
+            SetUpLogHeader(new List<WitsmlLogCurveInfo>
+            {
+                new() { Mnemonic = "Depth", Unit = CommonConstants.Unit.Unitless },
+                new() { Mnemonic = "GR", Unit = "GAPI" }
+            }, WitsmlLog.WITSML_INDEX_TYPE_DATE_TIME);
+            _witsmlClient.Setup(client => client.UpdateInStoreAsync(It.IsAny<WitsmlLogs>()))
+                .ReturnsAsync(new QueryResult(true));
+            ImportLasFileJob job = CreateJob() with { DateTimeFormat = "dd/MM/yyyy hh:mm" };
+
+            (WorkerResult result, RefreshAction refresh) = await _worker.Execute(job);
+
+            Assert.False(result.IsSuccess);
+            Assert.Contains("partially updating the log", result.Message);
+            RefreshObjects refreshObjects = Assert.IsType<RefreshObjects>(refresh);
+            Assert.Equal(EntityType.Log, refreshObjects.EntityType);
+            _witsmlClient.Verify(client => client.UpdateInStoreAsync(It.IsAny<WitsmlLogs>()), Times.Once);
+            _uploadService.Verify(s => s.DeleteUpload(UploadId, It.IsAny<string>()), Times.Once);
+        }
+
+        [Fact]
+        public async Task Execute_BatchFailsAfterMnemonicsAdded_ReturnsLogRefresh()
+        {
+            SetUpUpload();
+            SetUpLogHeader();
+            int calls = 0;
+            _witsmlClient.Setup(client => client.UpdateInStoreAsync(It.IsAny<WitsmlLogs>()))
+                .ReturnsAsync(() => ++calls == 1 ? new QueryResult(true) : new QueryResult(false, "error"));
+
+            (WorkerResult result, RefreshAction refresh) = await _worker.Execute(CreateJob());
+
+            Assert.False(result.IsSuccess);
+            Assert.IsType<RefreshObjects>(refresh);
+            _uploadService.Verify(s => s.DeleteUpload(UploadId, It.IsAny<string>()), Times.Once);
         }
 
         [Theory]
@@ -309,9 +359,10 @@ namespace WitsmlExplorer.Api.Tests.Workers
             _witsmlClient.Setup(client => client.UpdateInStoreAsync(It.IsAny<WitsmlLogs>()))
                 .ReturnsAsync(new QueryResult(false, "error"));
 
-            (WorkerResult result, RefreshAction _) = await _worker.Execute(CreateJob());
+            (WorkerResult result, RefreshAction refresh) = await _worker.Execute(CreateJob());
 
             Assert.False(result.IsSuccess);
+            Assert.Null(refresh);
             _uploadService.Verify(s => s.DeleteUpload(UploadId, It.IsAny<string>()), Times.Once);
         }
 
