@@ -15,7 +15,7 @@ namespace WitsmlExplorer.Api.Jobs
         /// <summary>Optional subset of LAS curve mnemonics to import. All curves are imported when empty.</summary>
         public ICollection<string> Mnemonics { get; init; }
 
-        /// <summary>Optional .NET/date-fns compatible format of the index column for time based logs.</summary>
+        /// <summary>Optional date-fns format of the index column for time-based logs.</summary>
         public string DateTimeFormat { get; init; }
 
         public override string Description()

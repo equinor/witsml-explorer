@@ -95,6 +95,10 @@ namespace WitsmlExplorer.Api.Tests.Workers
 
         [Theory]
         [InlineData("12:30:15/01-Feb-2024", "HH:mm:ss/dd-MMM-yyyy", "2024-02-01T12:30:15.000Z")]
+        [InlineData("03/04/2024 01:00 PM", "dd/MM/yyyy hh:mm a", "2024-04-03T13:00:00.000Z")]
+        [InlineData("03/04/31", "dd/MM/yy", "2031-04-03T00:00:00.000Z")]
+        [InlineData("2024-02-01T12:30:15.123Z", "yyyy-MM-dd'T'HH:mm:ss.SSSX", "2024-02-01T12:30:15.123Z")]
+        [InlineData("2024-02-01T12:30:15.123+02:00", "yyyy-MM-dd'T'HH:mm:ss.SSSX", "2024-02-01T10:30:15.123Z")]
         [InlineData("2024-02-01T12:30:15Z", "", "2024-02-01T12:30:15.000Z")]
         public void ConvertDateTime_ReturnsIsoString(string value, string format, string expected)
         {
@@ -102,9 +106,48 @@ namespace WitsmlExplorer.Api.Tests.Workers
         }
 
         [Fact]
-        public void ConvertDateTime_InvalidValue_Throws()
+        public void ConvertDateTime_ExplicitFormatMismatch_ThrowsWithoutFallback()
         {
-            Assert.Throws<InvalidDataException>(() => ImportLasFileWorker.ConvertDateTime("not a date", null));
+            InvalidDataException exception = Assert.Throws<InvalidDataException>(() =>
+                ImportLasFileWorker.ConvertDateTime("03/04/2024 01:00 PM", "dd/MM/yyyy hh:mm"));
+
+            Assert.Contains("03/04/2024 01:00 PM", exception.Message);
+            Assert.Contains("dd/MM/yyyy hh:mm", exception.Message);
+        }
+
+        [Theory]
+        [InlineData("31/04/2024", "dd/MM/yyyy")]
+        [InlineData("2024-02-01", "YYYY-MM-dd")]
+        public void ConvertDateTime_InvalidOrUnsupportedFormat_Throws(string value, string format)
+        {
+            Assert.Throws<InvalidDataException>(() => ImportLasFileWorker.ConvertDateTime(value, format));
+        }
+
+        [Fact]
+        public async Task Execute_DateTimeFormatMismatch_FailsBeforeAnyUpdate()
+        {
+            const string timeLasContent = @"~V
+ VERS. 2.0 :
+ WRAP. NO :
+~C
+ DEPT.
+ GR  .GAPI :
+~A
+""03/04/2024 01:00 PM"" 1
+";
+            SetUpUpload(timeLasContent);
+            SetUpLogHeader(new List<WitsmlLogCurveInfo>
+            {
+                new() { Mnemonic = "Depth", Unit = CommonConstants.Unit.Unitless },
+                new() { Mnemonic = "GR", Unit = "GAPI" }
+            }, WitsmlLog.WITSML_INDEX_TYPE_DATE_TIME);
+            ImportLasFileJob job = CreateJob() with { DateTimeFormat = "dd/MM/yyyy hh:mm" };
+
+            (WorkerResult result, RefreshAction _) = await _worker.Execute(job);
+
+            Assert.False(result.IsSuccess);
+            Assert.Contains("dd/MM/yyyy hh:mm", result.Reason);
+            _witsmlClient.Verify(client => client.UpdateInStoreAsync(It.IsAny<WitsmlLogs>()), Times.Never);
         }
 
         [Theory]
@@ -235,7 +278,7 @@ namespace WitsmlExplorer.Api.Tests.Workers
             _uploadService.Setup(s => s.OpenRead(UploadId, It.IsAny<string>())).Returns(() => new MemoryStream(bytes));
         }
 
-        private void SetUpLogHeader(List<WitsmlLogCurveInfo> curves = null)
+        private void SetUpLogHeader(List<WitsmlLogCurveInfo> curves = null, string indexType = WitsmlLog.WITSML_INDEX_TYPE_MD)
         {
             WitsmlLogs log = new()
             {
@@ -246,7 +289,7 @@ namespace WitsmlExplorer.Api.Tests.Workers
                         UidWell = WellUid,
                         UidWellbore = WellboreUid,
                         Uid = LogUid,
-                        IndexType = WitsmlLog.WITSML_INDEX_TYPE_MD,
+                        IndexType = indexType,
                         IndexCurve = new WitsmlIndexCurve { Value = "Depth" },
                         LogCurveInfo = curves ?? new List<WitsmlLogCurveInfo>
                         {

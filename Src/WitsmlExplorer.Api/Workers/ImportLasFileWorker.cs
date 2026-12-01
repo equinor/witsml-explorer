@@ -91,6 +91,7 @@ namespace WitsmlExplorer.Api.Workers
                 return (new WorkerResult(hostname, false, "Failed to import LAS file", "At least one curve in addition to the index curve must be imported."), null);
             }
 
+            string dateTimeFormat = isTimeLog ? TranslateDateFnsFormat(job.DateTimeFormat) : null;
             string unitList = GetUnitList(witsmlLog, columns);
             WitsmlLogs addMnemonicsQuery = CreateAddMnemonicsQuery(job, witsmlLog, columns);
             if (addMnemonicsQuery.Logs.First().LogCurveInfo.Count > 0)
@@ -121,7 +122,7 @@ namespace WitsmlExplorer.Api.Workers
                 }
                 if (isTimeLog)
                 {
-                    values[0] = ConvertDateTime(values[0], job.DateTimeFormat);
+                    values[0] = ConvertDateTime(values[0], dateTimeFormat, job.DateTimeFormat, hasExplicitFormat: !string.IsNullOrEmpty(job.DateTimeFormat));
                 }
                 string data = string.Join(CommonConstants.DataSeparator, values);
                 long rowBytes = Encoding.UTF8.GetByteCount(data) + DataElementOverheadBytes;
@@ -359,13 +360,137 @@ namespace WitsmlExplorer.Api.Workers
 
         internal static string ConvertDateTime(string value, string format)
         {
+            string translatedFormat = TranslateDateFnsFormat(format);
+            return ConvertDateTime(value, translatedFormat, format, hasExplicitFormat: !string.IsNullOrEmpty(format));
+        }
+
+        private static string ConvertDateTime(string value, string format, string sourceFormat, bool hasExplicitFormat)
+        {
             DateTimeStyles styles = DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal;
-            if ((!string.IsNullOrEmpty(format) && DateTime.TryParseExact(value, format, CultureInfo.InvariantCulture, styles, out DateTime parsed))
-                || DateTime.TryParse(value, CultureInfo.InvariantCulture, styles, out parsed))
+            CultureInfo parsingCulture = (CultureInfo)CultureInfo.InvariantCulture.Clone();
+            parsingCulture.DateTimeFormat.Calendar.TwoDigitYearMax = 2099;
+            bool parsedSuccessfully;
+            DateTimeOffset parsed;
+            if (hasExplicitFormat)
             {
-                return parsed.ToString("yyyy-MM-ddTHH:mm:ss.fffZ", CultureInfo.InvariantCulture);
+                parsedSuccessfully = DateTimeOffset.TryParseExact(value, format, parsingCulture, styles, out parsed);
             }
-            throw new InvalidDataException($"Unable to parse date time index value '{value}'.");
+            else
+            {
+                string[] isoFormats =
+                {
+                    "yyyy-MM-dd'T'HH:mm:ss.FFFFFFFK",
+                    "yyyy-MM-dd'T'HH:mm:ssK",
+                    "yyyy-MM-dd'T'HH:mmK",
+                    "yyyy-MM-dd"
+                };
+                parsedSuccessfully = DateTimeOffset.TryParseExact(value, isoFormats, parsingCulture, styles, out parsed);
+            }
+
+            if (!parsedSuccessfully)
+            {
+                string formatDescription = hasExplicitFormat ? $" with format '{sourceFormat}'" : " as an ISO-8601 value";
+                throw new InvalidDataException($"Unable to parse date time index value '{value}'{formatDescription}.");
+            }
+            return parsed.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture);
+        }
+
+        /// <summary>
+        /// Translates the date-fns tokens used for time indexes to .NET custom date/time tokens.
+        /// Unquoted unsupported tokens are rejected rather than being interpreted differently.
+        /// </summary>
+        private static string TranslateDateFnsFormat(string format)
+        {
+            if (string.IsNullOrEmpty(format))
+            {
+                return null;
+            }
+
+            StringBuilder translated = new();
+            for (int i = 0; i < format.Length;)
+            {
+                char current = format[i];
+                if (current == '\'')
+                {
+                    i++;
+                    if (i < format.Length && format[i] == '\'')
+                    {
+                        AppendLiteral(translated, '\'');
+                        i++;
+                        continue;
+                    }
+
+                    bool closed = false;
+                    while (i < format.Length)
+                    {
+                        if (format[i] == '\'')
+                        {
+                            if (i + 1 < format.Length && format[i + 1] == '\'')
+                            {
+                                AppendLiteral(translated, '\'');
+                                i += 2;
+                                continue;
+                            }
+                            i++;
+                            closed = true;
+                            break;
+                        }
+                        AppendLiteral(translated, format[i++]);
+                    }
+                    if (!closed)
+                    {
+                        throw new InvalidDataException($"Invalid date-fns date time format '{format}': unterminated quoted literal.");
+                    }
+                    continue;
+                }
+
+                if (!char.IsLetter(current))
+                {
+                    if (current is ':' or '/' or '\\' or '%')
+                    {
+                        translated.Append('\\');
+                    }
+                    translated.Append(current);
+                    i++;
+                    continue;
+                }
+
+                int tokenStart = i;
+                while (i < format.Length && format[i] == current)
+                {
+                    i++;
+                }
+                int tokenLength = i - tokenStart;
+                string translatedToken = current switch
+                {
+                    'y' when tokenLength <= 4 => new string('y', tokenLength),
+                    'M' or 'L' when tokenLength <= 4 => tokenLength switch
+                    {
+                        1 => "M",
+                        2 => "MM",
+                        3 => "MMM",
+                        _ => "MMMM"
+                    },
+                    'd' when tokenLength <= 2 => new string('d', tokenLength),
+                    'E' when tokenLength <= 4 => tokenLength == 4 ? "dddd" : "ddd",
+                    'H' or 'h' or 'm' or 's' when tokenLength <= 2 => new string(current, tokenLength),
+                    'S' when tokenLength <= 7 => new string('f', tokenLength),
+                    'a' when tokenLength <= 3 => "tt",
+                    'X' or 'x' when tokenLength <= 5 => "K",
+                    _ => null
+                };
+                if (translatedToken == null)
+                {
+                    throw new InvalidDataException($"Unsupported date-fns date time token '{format.Substring(tokenStart, tokenLength)}' in format '{format}'.");
+                }
+                translated.Append(translatedToken);
+            }
+            return translated.ToString();
+        }
+
+        private static void AppendLiteral(StringBuilder format, char value)
+        {
+            format.Append('\\').Append(value);
         }
 
         private static WitsmlLogs CreateAddMnemonicsQuery(ImportLasFileJob job, WitsmlLog witsmlLog, List<ImportColumn> columns)

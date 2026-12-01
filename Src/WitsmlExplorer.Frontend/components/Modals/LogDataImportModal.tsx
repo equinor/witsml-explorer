@@ -728,7 +728,9 @@ const readLasPreview = async (file: File): Promise<string> => {
 };
 
 const inputDateFormats: string[] = [
-  "YYYY-MM-DDTHH:mm:ss.sssZ", // ISO 8601 format
+  "yyyy-MM-dd'T'HH:mm:ss.SSSXXX", // ISO 8601 with colon-separated offset
+  "yyyy-MM-dd'T'HH:mm:ss.SSSXX", // ISO 8601 with compact offset
+  "yyyy-MM-dd'T'HH:mm:ss.SSSX", // ISO 8601 with Z or short offset
   "HH:mm:ss/dd-MMM-yyyy"
 ];
 
@@ -768,7 +770,25 @@ const parseDateFromFormat = (dateString: string, format: string) => {
   const parsed = parse(dateString, format, new Date());
   if (parsed.toString() === "Invalid Date")
     throw new Error(`Unable to parse date ${dateString} with format ${format}`);
-  return zonedTimeToUtc(parsed, "UTC").toISOString();
+  return (
+    hasTimeZoneToken(format) ? parsed : zonedTimeToUtc(parsed, "UTC")
+  ).toISOString();
+};
+
+const hasTimeZoneToken = (format: string) => {
+  let quoted = false;
+  for (let i = 0; i < format.length; i++) {
+    if (format[i] === "'") {
+      if (format[i + 1] === "'") {
+        i++;
+      } else {
+        quoted = !quoted;
+      }
+    } else if (!quoted && (format[i] === "X" || format[i] === "x")) {
+      return true;
+    }
+  }
+  return false;
 };
 
 export default LogDataImportModal;
