@@ -755,6 +755,10 @@ const parseDateTimeColumn = (
   selectedColumn: number,
   inputFormat: string
 ) => {
+  if (inputFormat && hasShortYearToken(inputFormat))
+    throw new Error(
+      `Ambiguous year token in format ${inputFormat}. Use yyyy for four-digit years.`
+    );
   const dataWithISOTimeColumn = data.map((dataRow) => {
     const rowValues = dataRow.split(",");
     rowValues[selectedColumn] = parseDateFromFormat(
@@ -786,6 +790,25 @@ const hasTimeZoneToken = (format: string) => {
       }
     } else if (!quoted && (format[i] === "X" || format[i] === "x")) {
       return true;
+    }
+  }
+  return false;
+};
+
+const hasShortYearToken = (format: string) => {
+  let quoted = false;
+  for (let i = 0; i < format.length; i++) {
+    if (format[i] === "'") {
+      if (format[i + 1] === "'") {
+        i++;
+      } else {
+        quoted = !quoted;
+      }
+    } else if (!quoted && format[i] === "y") {
+      let runLength = 1;
+      while (format[i + runLength] === "y") runLength++;
+      if (runLength < 4) return true;
+      i += runLength - 1;
     }
   }
   return false;

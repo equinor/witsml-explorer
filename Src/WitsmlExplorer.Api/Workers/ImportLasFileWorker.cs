@@ -367,8 +367,7 @@ namespace WitsmlExplorer.Api.Workers
         private static string ConvertDateTime(string value, string format, string sourceFormat, bool hasExplicitFormat)
         {
             DateTimeStyles styles = DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal;
-            CultureInfo parsingCulture = (CultureInfo)CultureInfo.InvariantCulture.Clone();
-            parsingCulture.DateTimeFormat.Calendar.TwoDigitYearMax = 2099;
+            CultureInfo parsingCulture = CultureInfo.InvariantCulture;
             bool parsedSuccessfully;
             DateTimeOffset parsed;
             if (hasExplicitFormat)
@@ -461,9 +460,14 @@ namespace WitsmlExplorer.Api.Workers
                     i++;
                 }
                 int tokenLength = i - tokenStart;
+                if (current == 'y' && tokenLength < 4)
+                {
+                    // Short year tokens resolve to a century differently in date-fns and .NET.
+                    throw new InvalidDataException($"Ambiguous year token '{format.Substring(tokenStart, tokenLength)}' in date-fns date time format '{format}'. Use 'yyyy' for four-digit years.");
+                }
                 string translatedToken = current switch
                 {
-                    'y' when tokenLength <= 4 => new string('y', tokenLength),
+                    'y' when tokenLength == 4 => "yyyy",
                     'M' or 'L' when tokenLength <= 4 => tokenLength switch
                     {
                         1 => "M",
