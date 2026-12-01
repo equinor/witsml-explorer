@@ -107,6 +107,92 @@ namespace WitsmlExplorer.Api.Tests.Workers
             Assert.Throws<InvalidDataException>(() => ImportLasFileWorker.ConvertDateTime("not a date", null));
         }
 
+        [Theory]
+        [InlineData("m", "m")]
+        [InlineData(" M ", "m")]
+        [InlineData("m", "M")]
+        [InlineData("FT", "ft")]
+        [InlineData("ft", "FT")]
+        [InlineData("GAPI", "GAPI")]
+        [InlineData("", "unitless")]
+        [InlineData(null, "unitless")]
+        [InlineData("unitless", null)]
+        public void GetUnitList_EquivalentUnits_PreservesHeaderUnit(string sourceUnit, string headerUnit)
+        {
+            WitsmlLog log = new()
+            {
+                LogCurveInfo = new List<WitsmlLogCurveInfo> { new() { Mnemonic = "Curve", Unit = headerUnit } }
+            };
+            List<ImportLasFileWorker.ImportColumn> columns = new() { new(0, "Curve", sourceUnit) };
+
+            string units = ImportLasFileWorker.GetUnitList(log, columns);
+
+            Assert.Equal(headerUnit ?? CommonConstants.Unit.Unitless, units);
+        }
+
+        [Theory]
+        [InlineData("Depth", "M", "ft")]
+        [InlineData("GR", "GAPI", "m")]
+        [InlineData("GR", "Pa", "pA")]
+        [InlineData("GR", "", "m")]
+        [InlineData("Depth", "M", null)]
+        [InlineData("Depth", "M", "")]
+        public async Task Execute_UnitMismatch_RejectsBeforeAnyUpdate(string mnemonic, string sourceUnit, string headerUnit)
+        {
+            SetUpUpload(LasContent.Replace("DEPT.M", $"DEPT.{(mnemonic == "Depth" ? sourceUnit : "M")}")
+                .Replace("GR  .GAPI", $"GR  .{(mnemonic == "GR" ? sourceUnit : "GAPI")}"));
+            SetUpLogHeader(new List<WitsmlLogCurveInfo>
+            {
+                new() { Mnemonic = "Depth", Unit = mnemonic == "Depth" ? headerUnit : "m" },
+                new() { Mnemonic = "GR", Unit = mnemonic == "GR" ? headerUnit : "GAPI" }
+            });
+
+            (WorkerResult result, RefreshAction refresh) = await _worker.Execute(CreateJob());
+
+            Assert.False(result.IsSuccess);
+            Assert.Contains($"mnemonic '{mnemonic}'", result.Reason);
+            Assert.Contains($"LAS unit '{(string.IsNullOrWhiteSpace(sourceUnit) ? "unitless" : sourceUnit)}'", result.Reason);
+            Assert.Contains($"log header unit '{(string.IsNullOrWhiteSpace(headerUnit) ? "unitless" : headerUnit)}'", result.Reason);
+            Assert.Null(refresh);
+            _witsmlClient.Verify(client => client.UpdateInStoreAsync(It.IsAny<WitsmlLogs>()), Times.Never);
+            _uploadService.Verify(s => s.DeleteUpload(UploadId, It.IsAny<string>()), Times.Once);
+        }
+
+        [Fact]
+        public async Task Execute_UnselectedUnitMismatch_ImportsSelectedCurves()
+        {
+            SetUpUpload();
+            SetUpLogHeader(new List<WitsmlLogCurveInfo>
+            {
+                new() { Mnemonic = "Depth", Unit = "m" },
+                new() { Mnemonic = "GR", Unit = "m" }
+            });
+            ImportLasFileJob job = CreateJob() with { Mnemonics = new[] { "GR(2)" } };
+            List<WitsmlLogs> updates = new();
+            _witsmlClient.Setup(client => client.UpdateInStoreAsync(It.IsAny<WitsmlLogs>()))
+                .Callback<WitsmlLogs>(updates.Add)
+                .ReturnsAsync(new QueryResult(true));
+
+            (WorkerResult result, RefreshAction _) = await _worker.Execute(job);
+
+            Assert.True(result.IsSuccess);
+            WitsmlLogData data = updates.Last().Logs.First().LogData;
+            Assert.Equal("Depth,GR(2)", data.MnemonicList);
+            Assert.Equal("m,API", data.UnitList);
+            Assert.Equal(new[] { "100.0,", "100.5,3" }, data.Data.Select(d => d.Data));
+        }
+
+        [Theory]
+        [InlineData(" GAPI ", "GAPI")]
+        [InlineData("", "unitless")]
+        [InlineData(null, "unitless")]
+        public void GetUnitList_NewCurve_NormalizesLasUnit(string sourceUnit, string expected)
+        {
+            List<ImportLasFileWorker.ImportColumn> columns = new() { new(0, "NewCurve", sourceUnit) };
+
+            Assert.Equal(expected, ImportLasFileWorker.GetUnitList(new WitsmlLog(), columns));
+        }
+
         [Fact]
         public async Task Execute_ImportsRowsAndDeletesUpload()
         {
@@ -122,6 +208,7 @@ namespace WitsmlExplorer.Api.Tests.Workers
             Assert.True(result.IsSuccess);
             WitsmlLogData data = updates.Last().Logs.First().LogData;
             Assert.Equal("Depth,GR,GR(2)", data.MnemonicList);
+            Assert.Equal("m,GAPI,API", data.UnitList);
             Assert.Equal(new[] { "100.0,1,", "100.5,2,3" }, data.Data.Select(d => d.Data));
             _uploadService.Verify(s => s.DeleteUpload(UploadId, It.IsAny<string>()), Times.Once);
         }
@@ -140,15 +227,15 @@ namespace WitsmlExplorer.Api.Tests.Workers
             _uploadService.Verify(s => s.DeleteUpload(UploadId, It.IsAny<string>()), Times.Once);
         }
 
-        private void SetUpUpload()
+        private void SetUpUpload(string content = LasContent)
         {
-            byte[] bytes = Encoding.UTF8.GetBytes(LasContent);
+            byte[] bytes = Encoding.UTF8.GetBytes(content);
             _uploadService.Setup(s => s.GetUpload(UploadId, It.IsAny<string>()))
                 .Returns(new LogUploadInfo { UploadId = UploadId, FileName = "test.las", TotalSize = bytes.Length, ReceivedBytes = bytes.Length });
             _uploadService.Setup(s => s.OpenRead(UploadId, It.IsAny<string>())).Returns(() => new MemoryStream(bytes));
         }
 
-        private void SetUpLogHeader()
+        private void SetUpLogHeader(List<WitsmlLogCurveInfo> curves = null)
         {
             WitsmlLogs log = new()
             {
@@ -161,7 +248,7 @@ namespace WitsmlExplorer.Api.Tests.Workers
                         Uid = LogUid,
                         IndexType = WitsmlLog.WITSML_INDEX_TYPE_MD,
                         IndexCurve = new WitsmlIndexCurve { Value = "Depth" },
-                        LogCurveInfo = new List<WitsmlLogCurveInfo>
+                        LogCurveInfo = curves ?? new List<WitsmlLogCurveInfo>
                         {
                             new() { Mnemonic = "Depth", Unit = CommonConstants.Unit.Meter }
                         }

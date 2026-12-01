@@ -91,6 +91,7 @@ namespace WitsmlExplorer.Api.Workers
                 return (new WorkerResult(hostname, false, "Failed to import LAS file", "At least one curve in addition to the index curve must be imported."), null);
             }
 
+            string unitList = GetUnitList(witsmlLog, columns);
             WitsmlLogs addMnemonicsQuery = CreateAddMnemonicsQuery(job, witsmlLog, columns);
             if (addMnemonicsQuery.Logs.First().LogCurveInfo.Count > 0)
             {
@@ -103,7 +104,6 @@ namespace WitsmlExplorer.Api.Workers
             }
 
             string mnemonicList = string.Join(CommonConstants.DataSeparator, columns.Select(c => c.Mnemonic));
-            string unitList = GetUnitList(witsmlLog, columns);
             int batchSize = await GetMaxBatchSize(columns.Count, CommonConstants.WitsmlFunctionType.WMLSUpdateInStore, CommonConstants.WitsmlQueryTypeName.Log);
             long headerBytes = Encoding.UTF8.GetByteCount(mnemonicList) + Encoding.UTF8.GetByteCount(unitList);
             BatchLimits limits = new(Math.Max(1, batchSize), Math.Max(1, _maxRequestBytes - headerBytes));
@@ -331,9 +331,17 @@ namespace WitsmlExplorer.Api.Workers
         // Can't updateInStore with an empty unit
         private static string NormalizeUnit(string unit) => string.IsNullOrWhiteSpace(unit) ? CommonConstants.Unit.Unitless : unit.Trim();
 
+        private static string GetComparableUnit(string unit) => NormalizeUnit(unit) switch
+        {
+            "M" => CommonConstants.Unit.Meter,
+            "FT" => CommonConstants.Unit.Feet,
+            var normalized => normalized
+        };
+
         /// <summary>
-        /// The server requires the unitList to match the units in the log header, so existing curves keep their header unit
-        /// and new curves use the (normalized) unit they were added with.
+        /// Validates units before any log updates because numeric values are imported without conversion.
+        /// Only exact matches, normalized unitless values, and LAS depth aliases M/m and FT/ft are accepted.
+        /// Existing curves keep their header unit; new curves use the normalized LAS unit.
         /// </summary>
         internal static string GetUnitList(WitsmlLog witsmlLog, IList<ImportColumn> columns)
         {
@@ -341,6 +349,10 @@ namespace WitsmlExplorer.Api.Workers
             return string.Join(CommonConstants.DataSeparator, columns.Select(c =>
             {
                 WitsmlLogCurveInfo existing = headerCurves.FirstOrDefault(l => string.Equals(l.Mnemonic, c.Mnemonic, StringComparison.Ordinal));
+                if (existing != null && !string.Equals(GetComparableUnit(c.Unit), GetComparableUnit(existing.Unit), StringComparison.Ordinal))
+                {
+                    throw new InvalidDataException($"Unit mismatch for mnemonic '{c.Mnemonic}': LAS unit '{NormalizeUnit(c.Unit)}' does not match log header unit '{NormalizeUnit(existing.Unit)}'. Convert the LAS values to the log header unit before importing.");
+                }
                 return existing != null && !string.IsNullOrEmpty(existing.Unit) ? existing.Unit : NormalizeUnit(c.Unit);
             }));
         }
