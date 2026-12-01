@@ -1,5 +1,5 @@
 using System;
-using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.IO;
 using System.Text.Json;
 using System.Threading;
@@ -55,7 +55,8 @@ namespace WitsmlExplorer.Api.Services
         private readonly string _directory;
         private readonly long _maxFileSizeBytes;
         private readonly ILogger<LogUploadService> _logger;
-        private readonly ConcurrentDictionary<string, SemaphoreSlim> _locks = new();
+        private readonly object _locksSync = new();
+        private readonly Dictionary<string, UploadLock> _locks = new();
 
         public LogUploadService(IConfiguration configuration, ILogger<LogUploadService> logger)
         {
@@ -97,12 +98,11 @@ namespace WitsmlExplorer.Api.Services
 
         public async Task<LogUploadInfo> AppendChunk(string uploadId, string owner, long offset, Stream content, CancellationToken cancellationToken)
         {
-            SemaphoreSlim uploadLock = _locks.GetOrAdd(ValidateUploadId(uploadId), _ => new SemaphoreSlim(1, 1));
-            await uploadLock.WaitAsync(cancellationToken);
-            try
+            string validUploadId = ValidateUploadId(uploadId);
+            using (await AcquireUploadLockAsync(validUploadId, cancellationToken))
             {
-                LogUploadInfo info = GetUpload(uploadId, owner);
-                string dataPath = GetDataPath(uploadId);
+                LogUploadInfo info = GetUpload(validUploadId, owner);
+                string dataPath = GetDataPath(validUploadId);
                 long currentLength = new FileInfo(dataPath).Length;
                 if (offset != currentLength)
                 {
@@ -131,10 +131,6 @@ namespace WitsmlExplorer.Api.Services
 
                 WriteMetadata(info);
                 return info;
-            }
-            finally
-            {
-                uploadLock.Release();
             }
         }
 
@@ -166,8 +162,12 @@ namespace WitsmlExplorer.Api.Services
 
         public void DeleteUpload(string uploadId, string owner)
         {
-            GetUpload(uploadId, owner);
-            DeleteFiles(uploadId);
+            string validUploadId = ValidateUploadId(uploadId);
+            using (AcquireUploadLock(validUploadId))
+            {
+                GetUpload(validUploadId, owner);
+                DeleteFiles(validUploadId);
+            }
         }
 
         public void DeleteExpiredUploads(TimeSpan maxAge)
@@ -181,9 +181,13 @@ namespace WitsmlExplorer.Api.Services
             {
                 try
                 {
-                    if (File.GetLastWriteTimeUtc(metadataPath) < threshold)
+                    string uploadId = ValidateUploadId(Path.GetFileNameWithoutExtension(metadataPath));
+                    using (AcquireUploadLock(uploadId))
                     {
-                        DeleteFiles(Path.GetFileNameWithoutExtension(metadataPath));
+                        if (File.Exists(metadataPath) && File.GetLastWriteTimeUtc(metadataPath) < threshold)
+                        {
+                            DeleteFiles(uploadId);
+                        }
                     }
                 }
                 catch (Exception ex)
@@ -197,7 +201,98 @@ namespace WitsmlExplorer.Api.Services
         {
             File.Delete(GetDataPath(uploadId));
             File.Delete(GetMetadataPath(uploadId));
-            _locks.TryRemove(uploadId, out _);
+        }
+
+        private UploadLockLease AcquireUploadLock(string uploadId)
+        {
+            UploadLock uploadLock = AddUploadLockReference(uploadId);
+            try
+            {
+                uploadLock.Semaphore.Wait();
+                return new UploadLockLease(this, uploadId, uploadLock);
+            }
+            catch
+            {
+                ReleaseUploadLockReference(uploadId, uploadLock);
+                throw;
+            }
+        }
+
+        private async Task<UploadLockLease> AcquireUploadLockAsync(string uploadId, CancellationToken cancellationToken)
+        {
+            UploadLock uploadLock = AddUploadLockReference(uploadId);
+            try
+            {
+                await uploadLock.Semaphore.WaitAsync(cancellationToken);
+                return new UploadLockLease(this, uploadId, uploadLock);
+            }
+            catch
+            {
+                ReleaseUploadLockReference(uploadId, uploadLock);
+                throw;
+            }
+        }
+
+        private UploadLock AddUploadLockReference(string uploadId)
+        {
+            lock (_locksSync)
+            {
+                if (!_locks.TryGetValue(uploadId, out UploadLock uploadLock))
+                {
+                    uploadLock = new UploadLock();
+                    _locks.Add(uploadId, uploadLock);
+                }
+                uploadLock.ReferenceCount++;
+                return uploadLock;
+            }
+        }
+
+        private void ReleaseUploadLock(string uploadId, UploadLock uploadLock)
+        {
+            uploadLock.Semaphore.Release();
+            ReleaseUploadLockReference(uploadId, uploadLock);
+        }
+
+        private void ReleaseUploadLockReference(string uploadId, UploadLock uploadLock)
+        {
+            lock (_locksSync)
+            {
+                uploadLock.ReferenceCount--;
+                if (uploadLock.ReferenceCount == 0)
+                {
+                    if (_locks.TryGetValue(uploadId, out UploadLock registeredLock) && ReferenceEquals(registeredLock, uploadLock))
+                    {
+                        _locks.Remove(uploadId);
+                    }
+                    uploadLock.Semaphore.Dispose();
+                }
+            }
+        }
+
+        private sealed class UploadLock
+        {
+            public SemaphoreSlim Semaphore { get; } = new(1, 1);
+            public int ReferenceCount { get; set; }
+        }
+
+        private sealed class UploadLockLease : IDisposable
+        {
+            private LogUploadService _owner;
+            private readonly string _uploadId;
+            private readonly UploadLock _uploadLock;
+
+            public UploadLockLease(LogUploadService owner, string uploadId, UploadLock uploadLock)
+            {
+                _owner = owner;
+                _uploadId = uploadId;
+                _uploadLock = uploadLock;
+            }
+
+            public void Dispose()
+            {
+                LogUploadService owner = Interlocked.Exchange(ref _owner, null);
+                owner?.ReleaseUploadLock(_uploadId, _uploadLock);
+            }
         }
 
         private void WriteMetadata(LogUploadInfo info)

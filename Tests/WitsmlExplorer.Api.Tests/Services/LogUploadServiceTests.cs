@@ -81,6 +81,87 @@ namespace WitsmlExplorer.Api.Tests.Services
         }
 
         [Fact]
+        public async Task DeleteUpload_WaitsForAppend_AndQueuedAppendSharesLock()
+        {
+            LogUploadInfo upload = _service.CreateUpload(Owner, "test.las", 2);
+            using BlockingReadStream content = new("a");
+            Task<LogUploadInfo> appendTask = _service.AppendChunk(upload.UploadId, Owner, 0, content, CancellationToken.None);
+            await content.ReadStarted.WaitAsync(TimeSpan.FromSeconds(5));
+
+            using ManualResetEventSlim deleteStarted = new();
+            Task deleteTask = Task.Run(() =>
+            {
+                deleteStarted.Set();
+                _service.DeleteUpload(upload.UploadId, Owner);
+            });
+            Assert.True(deleteStarted.Wait(TimeSpan.FromSeconds(5)));
+            Task<LogUploadInfo> queuedAppendTask = _service.AppendChunk(upload.UploadId, Owner, 1, ToStream("b"), CancellationToken.None);
+
+            try
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(100));
+                Assert.False(deleteTask.IsCompleted);
+                Assert.False(queuedAppendTask.IsCompleted);
+                Assert.True(File.Exists(GetUploadPath(upload.UploadId, ".data")));
+                Assert.True(File.Exists(GetUploadPath(upload.UploadId, ".json")));
+            }
+            finally
+            {
+                content.ReleaseRead();
+            }
+
+            await appendTask;
+            Exception queuedAppendException = await Record.ExceptionAsync(async () => await queuedAppendTask);
+            if (queuedAppendException != null)
+            {
+                LogUploadException uploadException = Assert.IsType<LogUploadException>(queuedAppendException);
+                Assert.Equal(404, uploadException.StatusCode);
+            }
+            await deleteTask;
+
+            Assert.Empty(Directory.GetFiles(_directory));
+        }
+
+        [Fact]
+        public async Task DeleteExpiredUploads_WaitsForAppend_AndRechecksExpiration()
+        {
+            LogUploadInfo upload = _service.CreateUpload(Owner, "test.las", 10);
+            string metadataPath = GetUploadPath(upload.UploadId, ".json");
+            File.SetLastWriteTimeUtc(metadataPath, DateTime.UtcNow - TimeSpan.FromDays(2));
+
+            using BlockingReadStream content = new("a");
+            Task<LogUploadInfo> appendTask = _service.AppendChunk(upload.UploadId, Owner, 0, content, CancellationToken.None);
+            await content.ReadStarted.WaitAsync(TimeSpan.FromSeconds(5));
+
+            using ManualResetEventSlim cleanupStarted = new();
+            Task cleanupTask = Task.Run(() =>
+            {
+                cleanupStarted.Set();
+                _service.DeleteExpiredUploads(TimeSpan.FromHours(1));
+            });
+            Assert.True(cleanupStarted.Wait(TimeSpan.FromSeconds(5)));
+
+            try
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(100));
+                Assert.False(cleanupTask.IsCompleted);
+                Assert.True(File.Exists(GetUploadPath(upload.UploadId, ".data")));
+                Assert.True(File.Exists(metadataPath));
+            }
+            finally
+            {
+                content.ReleaseRead();
+            }
+
+            await appendTask;
+            await cleanupTask;
+
+            Assert.True(File.Exists(GetUploadPath(upload.UploadId, ".data")));
+            Assert.True(File.Exists(metadataPath));
+            Assert.Equal(1, _service.GetUpload(upload.UploadId, Owner).ReceivedBytes);
+        }
+
+        [Fact]
         public void GetUpload_OtherOwner_ReturnsNotFound()
         {
             LogUploadInfo upload = _service.CreateUpload(Owner, "test.las", 10);
@@ -124,6 +205,55 @@ namespace WitsmlExplorer.Api.Tests.Services
             _service.DeleteUpload(upload.UploadId, Owner);
 
             Assert.Empty(Directory.GetFiles(_directory));
+        }
+
+        private string GetUploadPath(string uploadId, string extension) => Path.Combine(_directory, uploadId + extension);
+
+        private sealed class BlockingReadStream : Stream
+        {
+            private readonly byte[] _content;
+            private readonly TaskCompletionSource<bool> _readStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            private readonly TaskCompletionSource<bool> _continueReading = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            private bool _hasRead;
+
+            public BlockingReadStream(string content)
+            {
+                _content = Encoding.UTF8.GetBytes(content);
+            }
+
+            public Task ReadStarted => _readStarted.Task;
+
+            public void ReleaseRead() => _continueReading.TrySetResult(true);
+
+            public override bool CanRead => true;
+            public override bool CanSeek => false;
+            public override bool CanWrite => false;
+            public override long Length => throw new NotSupportedException();
+            public override long Position
+            {
+                get => throw new NotSupportedException();
+                set => throw new NotSupportedException();
+            }
+
+            public override void Flush() => throw new NotSupportedException();
+            public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+            public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+            public override void SetLength(long value) => throw new NotSupportedException();
+            public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+            public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+            {
+                _readStarted.TrySetResult(true);
+                await _continueReading.Task.WaitAsync(cancellationToken);
+                if (_hasRead)
+                {
+                    return 0;
+                }
+
+                _hasRead = true;
+                _content.AsMemory().CopyTo(buffer);
+                return _content.Length;
+            }
         }
     }
 }
