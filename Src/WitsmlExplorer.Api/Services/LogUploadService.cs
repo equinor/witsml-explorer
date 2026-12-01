@@ -97,6 +97,10 @@ namespace WitsmlExplorer.Api.Services
 
         public async Task<LogUploadInfo> AppendChunk(string uploadId, string owner, long offset, Stream content, CancellationToken cancellationToken)
         {
+            if (!File.Exists(GetMetadataPath(uploadId)))
+            {
+                throw new LogUploadException("Upload not found.", 404);
+            }
             SemaphoreSlim uploadLock = _locks.GetOrAdd(ValidateUploadId(uploadId), _ => new SemaphoreSlim(1, 1));
             await uploadLock.WaitAsync(cancellationToken);
             try
