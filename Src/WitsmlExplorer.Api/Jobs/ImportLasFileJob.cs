@@ -9,6 +9,8 @@ namespace WitsmlExplorer.Api.Jobs
     /// </summary>
     public record ImportLasFileJob : Job
     {
+        protected override bool IsCancelable => true;
+
         public ObjectReference TargetLog { get; init; }
         public string UploadId { get; init; }
 

@@ -366,6 +366,109 @@ namespace WitsmlExplorer.Api.Tests.Workers
             _uploadService.Verify(s => s.DeleteUpload(UploadId, It.IsAny<string>()), Times.Once);
         }
 
+        [Fact]
+        public async Task Execute_CancelledBeforeStart_DoesNotUpdateLog()
+        {
+            using CancellationTokenSource cancellation = new();
+            cancellation.Cancel();
+
+            (WorkerResult result, RefreshAction refresh) = await _worker.Execute(CreateJob(), cancellation.Token);
+
+            Assert.False(result.IsSuccess);
+            Assert.Null(refresh);
+            _witsmlClient.Verify(client => client.UpdateInStoreAsync(It.IsAny<WitsmlLogs>()), Times.Never);
+            _uploadService.Verify(s => s.DeleteUpload(UploadId, It.IsAny<string>()), Times.Once);
+        }
+
+        [Fact]
+        public async Task ExecuteJob_CancelledImport_IsCancelableAndMarkedCancelled()
+        {
+            ImportLasFileJob job = CreateJob();
+            job.JobInfo = new JobInfo { TargetServer = "http://server" };
+            using CancellationTokenSource cancellation = new();
+            cancellation.Cancel();
+
+            (WorkerResult result, _) = await _worker.ExecuteJob(job, cancellation.Token);
+
+            Assert.True(job.JobInfo.IsCancelable);
+            Assert.False(result.IsSuccess);
+            Assert.Equal(JobStatus.Cancelled, job.JobInfo.Status);
+        }
+
+        [Fact]
+        public async Task Execute_CancelledAfterAddingCurves_RefreshesWithoutWritingRows()
+        {
+            SetUpUpload();
+            SetUpLogHeader();
+            using CancellationTokenSource cancellation = new();
+            _witsmlClient.Setup(client => client.UpdateInStoreAsync(It.IsAny<WitsmlLogs>()))
+                .Callback(() => cancellation.Cancel())
+                .ReturnsAsync(new QueryResult(true));
+
+            (WorkerResult result, RefreshAction refresh) = await _worker.Execute(CreateJob(), cancellation.Token);
+
+            Assert.False(result.IsSuccess);
+            Assert.IsType<RefreshObjects>(refresh);
+            _witsmlClient.Verify(client => client.UpdateInStoreAsync(It.IsAny<WitsmlLogs>()), Times.Once);
+            _uploadService.Verify(s => s.DeleteUpload(UploadId, It.IsAny<string>()), Times.Once);
+        }
+
+        [Fact]
+        public async Task Execute_CancelledDuringDataWrite_ReportsWrittenRowsAndRefreshes()
+        {
+            SetUpUpload();
+            SetUpLogHeader(new List<WitsmlLogCurveInfo>
+            {
+                new() { Mnemonic = "Depth", Unit = "m" },
+                new() { Mnemonic = "GR", Unit = "GAPI" },
+                new() { Mnemonic = "GR(2)", Unit = "API" }
+            });
+            using CancellationTokenSource cancellation = new();
+            _witsmlClient.Setup(client => client.UpdateInStoreAsync(It.IsAny<WitsmlLogs>()))
+                .Callback(() => cancellation.Cancel())
+                .ReturnsAsync(new QueryResult(true));
+
+            (WorkerResult result, RefreshAction refresh) = await _worker.Execute(CreateJob(), cancellation.Token);
+
+            Assert.False(result.IsSuccess);
+            Assert.Contains("2 rows", result.Reason);
+            Assert.IsType<RefreshObjects>(refresh);
+            _witsmlClient.Verify(client => client.UpdateInStoreAsync(It.IsAny<WitsmlLogs>()), Times.Once);
+            _uploadService.Verify(s => s.DeleteUpload(UploadId, It.IsAny<string>()), Times.Once);
+        }
+
+        [Fact]
+        public async Task Execute_CancelledBetweenSplitRequests_StopsAndRefreshesWrittenRows()
+        {
+            SetUpUpload();
+            SetUpLogHeader(new List<WitsmlLogCurveInfo>
+            {
+                new() { Mnemonic = "Depth", Unit = "m" },
+                new() { Mnemonic = "GR", Unit = "GAPI" },
+                new() { Mnemonic = "GR(2)", Unit = "API" }
+            });
+            using CancellationTokenSource cancellation = new();
+            int calls = 0;
+            _witsmlClient.Setup(client => client.UpdateInStoreAsync(It.IsAny<WitsmlLogs>()))
+                .ReturnsAsync(() =>
+                {
+                    if (++calls == 1)
+                    {
+                        throw new System.ServiceModel.CommunicationException("Request Entity Too Large");
+                    }
+                    cancellation.Cancel();
+                    return new QueryResult(true);
+                });
+
+            (WorkerResult result, RefreshAction refresh) = await _worker.Execute(CreateJob(), cancellation.Token);
+
+            Assert.False(result.IsSuccess);
+            Assert.Contains("1 rows", result.Reason);
+            Assert.IsType<RefreshObjects>(refresh);
+            _witsmlClient.Verify(client => client.UpdateInStoreAsync(It.IsAny<WitsmlLogs>()), Times.Exactly(2));
+            _uploadService.Verify(s => s.DeleteUpload(UploadId, It.IsAny<string>()), Times.Once);
+        }
+
         private void SetUpUpload(string content = LasContent)
         {
             byte[] bytes = Encoding.UTF8.GetBytes(content);

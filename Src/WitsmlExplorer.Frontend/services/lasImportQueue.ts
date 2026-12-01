@@ -10,6 +10,7 @@ type Phase =
   | "queued"
   | "uploading"
   | "cancelling"
+  | "cancellingImport"
   | "submitting"
   | "waitingForImport"
   | "importing"
@@ -19,6 +20,7 @@ type Phase =
   | "trackingPaused"
   | "submissionUnknown"
   | "acknowledged"
+  | "dismissed"
   | "skipped";
 
 type ImportOptions = Omit<ImportLasFileJob, "uploadId">;
@@ -47,6 +49,7 @@ const isResolved = (item: LasImportItem) =>
   item.phase === "completed" ||
   item.phase === "cancelled" ||
   item.phase === "acknowledged" ||
+  item.phase === "dismissed" ||
   item.phase === "skipped";
 
 export class LasImportQueue {
@@ -56,6 +59,7 @@ export class LasImportQueue {
   private listeners = new Set<() => void>();
   private running = false;
   private uploadController?: AbortController;
+  private cancellationRequests = new Set<number>();
 
   public getSnapshot = () => this.items;
 
@@ -95,6 +99,50 @@ export class LasImportQueue {
     }
   }
 
+  public async cancelImport(id: number) {
+    const item = this.items.find((entry) => entry.id === id);
+    if (
+      !item?.jobId ||
+      !["waitingForImport", "importing", "trackingPaused"].includes(
+        item.phase
+      ) ||
+      this.cancellationRequests.has(id)
+    )
+      return;
+    const input = this.inputs.get(id);
+    this.cancellationRequests.add(id);
+    this.update(id, { phase: "cancellingImport", error: undefined });
+    try {
+      const response = await ApiClient.requestAtServer(
+        `/api/jobs/cancel/${encodeURIComponent(item.jobId)}`,
+        input.server,
+        { method: "POST", signal: AbortSignal.timeout(15_000) }
+      );
+      if (!response.ok) {
+        throw new Error(
+          `Could not cancel the import job (HTTP ${response.status}).`
+        );
+      }
+      void this.process();
+    } catch (error) {
+      const current = this.items.find((entry) => entry.id === id);
+      if (
+        current?.phase === "cancellingImport" ||
+        current?.phase === "trackingPaused"
+      ) {
+        this.update(id, {
+          phase:
+            current.phase === "trackingPaused" ? current.phase : item.phase,
+          error: `${message(
+            error
+          )} Cancellation was not confirmed; the job may still be running.`
+        });
+      }
+    } finally {
+      this.cancellationRequests.delete(id);
+    }
+  }
+
   public retry(id: number) {
     const item = this.items.find((entry) => entry.id === id);
     if (item?.phase === "failed") {
@@ -114,10 +162,17 @@ export class LasImportQueue {
     void this.process();
   }
 
-  public skip(id: number) {
-    if (this.items.find((item) => item.id === id)?.phase !== "failed") return;
+  public dismiss(id: number) {
+    const item = this.items.find((entry) => entry.id === id);
+    if (item?.phase !== "failed" && item?.phase !== "trackingPaused") return;
     this.inputs.delete(id);
-    this.update(id, { phase: "skipped" });
+    this.update(id, {
+      phase: "dismissed",
+      error:
+        item.phase === "trackingPaused"
+          ? "Tracking stopped by user. The server job may still be running."
+          : item.error
+    });
     void this.process();
   }
 
@@ -158,7 +213,9 @@ export class LasImportQueue {
       let item = this.items.find((entry) => !isResolved(entry));
       while (
         item &&
-        (item.phase === "queued" || item.phase === "waitingForImport")
+        (item.phase === "queued" ||
+          item.phase === "waitingForImport" ||
+          item.phase === "cancellingImport")
       ) {
         const input = this.inputs.get(item.id);
         const jobId =
@@ -280,8 +337,15 @@ export class LasImportQueue {
             this.inputs.delete(id);
             this.update(id, { phase: "completed", importProgress: 1 });
             return;
-          case JobStatus.Failed:
           case JobStatus.Cancelled:
+            this.inputs.delete(id);
+            this.update(id, {
+              phase: "cancelled",
+              error:
+                "Import cancelled. Rows already written have not been rolled back."
+            });
+            return;
+          case JobStatus.Failed:
             this.update(id, {
               phase: "failed",
               error: `${
@@ -293,7 +357,10 @@ export class LasImportQueue {
           case JobStatus.Started:
             this.update(id, {
               phase:
-                job.status === JobStatus.Queued
+                this.items.find((item) => item.id === id)?.phase ===
+                "cancellingImport"
+                  ? "cancellingImport"
+                  : job.status === JobStatus.Queued
                   ? "waitingForImport"
                   : "importing",
               importProgress: Math.min(0.99, job.progress ?? 0)

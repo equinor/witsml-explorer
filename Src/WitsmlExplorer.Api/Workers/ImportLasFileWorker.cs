@@ -56,6 +56,14 @@ namespace WitsmlExplorer.Api.Workers
             {
                 return await Import(job, owner, progress, cancellationToken ?? CancellationToken.None);
             }
+            catch (OperationCanceledException) when (cancellationToken?.IsCancellationRequested == true)
+            {
+                Uri hostname = GetTargetWitsmlClientOrThrow().GetServerHostname();
+                Logger.LogInformation("LAS import cancelled after importing {Rows} rows", progress.ImportedRows);
+                return (new WorkerResult(hostname, false, "LAS import cancelled",
+                    $"Import cancelled after importing {progress.ImportedRows} rows. Changes have not been rolled back."),
+                    progress.LogMutated ? CreateLogRefresh(hostname, job) : null);
+            }
             catch (Exception ex) when (ex is LogUploadException or InvalidDataException)
             {
                 Logger.LogError("Job failed: {jobDescription}. {Message}", job.Description(), ex.Message);
@@ -76,6 +84,7 @@ namespace WitsmlExplorer.Api.Workers
 
         private async Task<(WorkerResult, RefreshAction)> Import(ImportLasFileJob job, string owner, ImportProgress progress, CancellationToken cancellationToken)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             Uri hostname = GetTargetWitsmlClientOrThrow().GetServerHostname();
             string wellUid = job.TargetLog.WellUid;
             string wellboreUid = job.TargetLog.WellboreUid;
@@ -104,6 +113,7 @@ namespace WitsmlExplorer.Api.Workers
             WitsmlLogs addMnemonicsQuery = CreateAddMnemonicsQuery(job, witsmlLog, columns);
             if (addMnemonicsQuery.Logs.First().LogCurveInfo.Count > 0)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 QueryResult addMnemonicsResult = await GetTargetWitsmlClientOrThrow().UpdateInStoreAsync(addMnemonicsQuery);
                 if (!addMnemonicsResult.IsSuccessful)
                 {
@@ -123,6 +133,7 @@ namespace WitsmlExplorer.Api.Workers
             int batchNumber = 0;
             foreach (string[] row in reader.ReadRows())
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 string[] values = columns.Select(c => row[c.SourceIndex]).ToArray();
                 if (string.IsNullOrEmpty(values[0]))
                 {
@@ -137,8 +148,7 @@ namespace WitsmlExplorer.Api.Workers
                 if (batch.Count > 0 && (batch.Count >= limits.MaxRows || batchBytes + rowBytes > limits.MaxBytes))
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    (QueryResult result, int written) = await WriteRows(witsmlLog, batch, mnemonicList, unitList, limits);
-                    progress.AddWrittenRows(written);
+                    (QueryResult result, _) = await WriteRows(witsmlLog, batch, mnemonicList, unitList, limits, progress, cancellationToken);
                     if (!result.IsSuccessful)
                     {
                         return BatchFailed(job, witsmlLog, result, progress, batchNumber);
@@ -155,13 +165,13 @@ namespace WitsmlExplorer.Api.Workers
             if (batch.Count > 0)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                (QueryResult result, int written) = await WriteRows(witsmlLog, batch, mnemonicList, unitList, limits);
-                progress.AddWrittenRows(written);
+                (QueryResult result, _) = await WriteRows(witsmlLog, batch, mnemonicList, unitList, limits, progress, cancellationToken);
                 if (!result.IsSuccessful)
                 {
                     return BatchFailed(job, witsmlLog, result, progress, batchNumber);
                 }
             }
+            cancellationToken.ThrowIfCancellationRequested();
             ReportProgress(job, 1.0);
 
             Logger.LogInformation("{JobType} - Job successful. Imported {Rows} rows", GetType().Name, progress.ImportedRows);
@@ -174,11 +184,16 @@ namespace WitsmlExplorer.Api.Workers
         /// Writes the rows, splitting them in halves when the server rejects the request as too large (HTTP 413).
         /// The limits are lowered so that following batches are sent with a size the server accepts.
         /// </summary>
-        private async Task<(QueryResult Result, int Written)> WriteRows(WitsmlLog witsmlLog, List<WitsmlData> rows, string mnemonicList, string unitList, BatchLimits limits)
+        private async Task<(QueryResult Result, int Written)> WriteRows(WitsmlLog witsmlLog, List<WitsmlData> rows, string mnemonicList, string unitList, BatchLimits limits, ImportProgress progress, CancellationToken cancellationToken)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             try
             {
-                QueryResult result = await WriteBatch(witsmlLog, rows, mnemonicList, unitList);
+                QueryResult result = await WriteBatch(witsmlLog, rows, mnemonicList, unitList, cancellationToken);
+                if (result.IsSuccessful)
+                {
+                    progress.AddWrittenRows(rows.Count);
+                }
                 return (result, result.IsSuccessful ? rows.Count : 0);
             }
             catch (Exception ex) when (IsRequestTooLarge(ex))
@@ -192,12 +207,12 @@ namespace WitsmlExplorer.Api.Workers
                 limits.MaxBytes = Math.Max(1, limits.MaxBytes / 2);
                 Logger.LogWarning("WITSML server rejected {Rows} rows as too large, retrying with smaller requests", rows.Count);
 
-                (QueryResult first, int firstWritten) = await WriteRows(witsmlLog, rows.GetRange(0, half), mnemonicList, unitList, limits);
+                (QueryResult first, int firstWritten) = await WriteRows(witsmlLog, rows.GetRange(0, half), mnemonicList, unitList, limits, progress, cancellationToken);
                 if (!first.IsSuccessful)
                 {
                     return (first, firstWritten);
                 }
-                (QueryResult second, int secondWritten) = await WriteRows(witsmlLog, rows.GetRange(half, rows.Count - half), mnemonicList, unitList, limits);
+                (QueryResult second, int secondWritten) = await WriteRows(witsmlLog, rows.GetRange(half, rows.Count - half), mnemonicList, unitList, limits, progress, cancellationToken);
                 return (second, firstWritten + secondWritten);
             }
         }
@@ -231,7 +246,7 @@ namespace WitsmlExplorer.Api.Workers
             public long MaxBytes { get; set; }
         }
 
-        private async Task<QueryResult> WriteBatch(WitsmlLog witsmlLog, List<WitsmlData> batch, string mnemonicList, string unitList)
+        private async Task<QueryResult> WriteBatch(WitsmlLog witsmlLog, List<WitsmlData> batch, string mnemonicList, string unitList, CancellationToken cancellationToken)
         {
             WitsmlLogs query = new()
             {
@@ -252,6 +267,7 @@ namespace WitsmlExplorer.Api.Workers
             QueryResult result = null;
             for (int attempt = 0; attempt < MaxUpdateAttempts; attempt++)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 result = await GetTargetWitsmlClientOrThrow().UpdateInStoreAsync(query);
                 if (result.IsSuccessful)
                 {

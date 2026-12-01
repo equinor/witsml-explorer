@@ -6,15 +6,17 @@ const labels: Record<LasImportItem["phase"], string> = {
   queued: "Queued",
   uploading: "Uploading",
   cancelling: "Cancelling upload",
+  cancellingImport: "Cancelling import - waiting for server",
   submitting: "Submitting import",
   waitingForImport: "Waiting for import job",
   importing: "Writing to server",
   completed: "Completed",
   failed: "Failed - queue paused",
-  cancelled: "Upload cancelled",
+  cancelled: "Cancelled",
   trackingPaused: "Job status unavailable - queue paused",
   submissionUnknown: "Job submission unconfirmed - queue paused",
   acknowledged: "Unconfirmed - checked by user",
+  dismissed: "Removed from queue",
   skipped: "Skipped"
 };
 
@@ -25,6 +27,7 @@ const isFinished = ({ phase }: LasImportItem) =>
   phase === "completed" ||
   phase === "cancelled" ||
   phase === "acknowledged" ||
+  phase === "dismissed" ||
   phase === "skipped";
 
 export default function LasImportQueuePanel() {
@@ -116,6 +119,8 @@ export default function LasImportQueuePanel() {
 function QueueRow({ item }: { item: LasImportItem }) {
   const { phase, id, fileName, serverName, logName } = item;
   const [confirmingAcknowledge, setConfirmingAcknowledge] = useState(false);
+  const [confirmingDismiss, setConfirmingDismiss] = useState(false);
+  const [confirmingCancel, setConfirmingCancel] = useState(false);
   const isUploading = phase === "uploading" || phase === "cancelling";
   const progress = isUploading
     ? percent(item.totalBytes > 0 ? item.receivedBytes / item.totalBytes : 0)
@@ -164,16 +169,62 @@ function QueueRow({ item }: { item: LasImportItem }) {
           {phase === "queued" ? "Remove from queue" : "Cancel upload"}
         </Button>
       )}
+      {(phase === "waitingForImport" ||
+        phase === "importing" ||
+        phase === "trackingPaused") &&
+        (confirmingCancel ? (
+          <Box>
+            <Typography variant="caption" component="p">
+              Cancel this import? The current server request may finish first.
+              Rows already written will not be rolled back.
+            </Typography>
+            <Button
+              size="small"
+              onClick={() => {
+                setConfirmingCancel(false);
+                void lasImportQueue.cancelImport(id);
+              }}
+            >
+              Confirm cancellation
+            </Button>
+            <Button size="small" onClick={() => setConfirmingCancel(false)}>
+              Back
+            </Button>
+          </Box>
+        ) : (
+          <Button size="small" onClick={() => setConfirmingCancel(true)}>
+            Cancel import
+          </Button>
+        ))}
       {(phase === "failed" || phase === "trackingPaused") && (
         <Button size="small" onClick={() => lasImportQueue.retry(id)}>
           {phase === "trackingPaused" ? "Resume tracking" : "Retry file"}
         </Button>
       )}
       {phase === "failed" && (
-        <Button size="small" onClick={() => lasImportQueue.skip(id)}>
-          Skip file
+        <Button size="small" onClick={() => lasImportQueue.dismiss(id)}>
+          Remove from queue
         </Button>
       )}
+      {phase === "trackingPaused" &&
+        (confirmingDismiss ? (
+          <Box>
+            <Typography variant="caption" component="p">
+              Stop tracking and continue the queue? The server job may still be
+              running.
+            </Typography>
+            <Button size="small" onClick={() => lasImportQueue.dismiss(id)}>
+              Confirm removal
+            </Button>
+            <Button size="small" onClick={() => setConfirmingDismiss(false)}>
+              Back
+            </Button>
+          </Box>
+        ) : (
+          <Button size="small" onClick={() => setConfirmingDismiss(true)}>
+            Remove from queue
+          </Button>
+        ))}
       {phase === "submissionUnknown" &&
         (confirmingAcknowledge ? (
           <Box>
