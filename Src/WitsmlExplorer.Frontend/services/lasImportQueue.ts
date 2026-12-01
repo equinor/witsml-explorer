@@ -18,6 +18,7 @@ type Phase =
   | "cancelled"
   | "trackingPaused"
   | "submissionUnknown"
+  | "acknowledged"
   | "skipped";
 
 type ImportOptions = Omit<ImportLasFileJob, "uploadId">;
@@ -45,6 +46,7 @@ interface QueueInput {
 const isResolved = (item: LasImportItem) =>
   item.phase === "completed" ||
   item.phase === "cancelled" ||
+  item.phase === "acknowledged" ||
   item.phase === "skipped";
 
 export class LasImportQueue {
@@ -116,6 +118,21 @@ export class LasImportQueue {
     if (this.items.find((item) => item.id === id)?.phase !== "failed") return;
     this.inputs.delete(id);
     this.update(id, { phase: "skipped" });
+    void this.process();
+  }
+
+  // Resolves an unconfirmed submission without resubmitting it. The temporary
+  // upload is kept because a running job may still read it; the server removes
+  // it on expiry.
+  public acknowledgeUnknownSubmission(id: number) {
+    const item = this.items.find((entry) => entry.id === id);
+    if (item?.phase !== "submissionUnknown") return;
+    this.inputs.delete(id);
+    this.update(id, {
+      phase: "acknowledged",
+      error:
+        "Submission was not confirmed. Verify the result in the Jobs view; this file was not resubmitted."
+    });
     void this.process();
   }
 

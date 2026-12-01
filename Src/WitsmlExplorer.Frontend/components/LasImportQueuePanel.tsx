@@ -14,6 +14,7 @@ const labels: Record<LasImportItem["phase"], string> = {
   cancelled: "Upload cancelled",
   trackingPaused: "Job status unavailable - queue paused",
   submissionUnknown: "Job submission unconfirmed - queue paused",
+  acknowledged: "Unconfirmed - checked by user",
   skipped: "Skipped"
 };
 
@@ -21,7 +22,10 @@ export const AUTO_CLOSE_DELAY_MS = 5000;
 
 const percent = (fraction: number) => Math.floor(fraction * 100);
 const isFinished = ({ phase }: LasImportItem) =>
-  phase === "completed" || phase === "cancelled" || phase === "skipped";
+  phase === "completed" ||
+  phase === "cancelled" ||
+  phase === "acknowledged" ||
+  phase === "skipped";
 
 export default function LasImportQueuePanel() {
   const items = useSyncExternalStore(
@@ -111,6 +115,7 @@ export default function LasImportQueuePanel() {
 
 function QueueRow({ item }: { item: LasImportItem }) {
   const { phase, id, fileName, serverName, logName } = item;
+  const [confirmingAcknowledge, setConfirmingAcknowledge] = useState(false);
   const isUploading = phase === "uploading" || phase === "cancelling";
   const progress = isUploading
     ? percent(item.totalBytes > 0 ? item.receivedBytes / item.totalBytes : 0)
@@ -169,6 +174,31 @@ function QueueRow({ item }: { item: LasImportItem }) {
           Skip file
         </Button>
       )}
+      {phase === "submissionUnknown" &&
+        (confirmingAcknowledge ? (
+          <Box>
+            <Typography variant="caption" component="p">
+              Continue without resubmitting this file? Only confirm after
+              checking the Jobs view.
+            </Typography>
+            <Button
+              size="small"
+              onClick={() => lasImportQueue.acknowledgeUnknownSubmission(id)}
+            >
+              Confirm
+            </Button>
+            <Button
+              size="small"
+              onClick={() => setConfirmingAcknowledge(false)}
+            >
+              Back
+            </Button>
+          </Box>
+        ) : (
+          <Button size="small" onClick={() => setConfirmingAcknowledge(true)}>
+            I checked the Jobs view - continue queue
+          </Button>
+        ))}
     </Box>
   );
 }
