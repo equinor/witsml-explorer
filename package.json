@@ -45,6 +45,7 @@
     "lint-staged": "^15.2.4"
   },
   "dependencies": {
+    "@xmldom/xmldom": "0.8.15",
     "browserslist": "4.29.6"
   }
 }
