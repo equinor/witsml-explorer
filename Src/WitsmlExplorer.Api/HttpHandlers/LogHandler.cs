@@ -19,7 +19,7 @@ namespace WitsmlExplorer.Api.HttpHandlers
         public static async Task<IResult> GetLogs(HttpContext httpContext, string wellUid, string wellboreUid, ILogObjectService logObjectService, IEtpLogService etpLogService, IProtocolCoordinator protocolCoordinator, CancellationToken cancellationToken)
         {
             EssentialHeaders eh = new(httpContext?.Request);
-            var protocol = (eh.WitsmlProtocol == WitsmlProtocol.Etp && !string.IsNullOrWhiteSpace(wellUid) && !string.IsNullOrWhiteSpace(wellboreUid)) ? WitsmlProtocol.Etp : WitsmlProtocol.Soap;
+            var protocol = (eh.WitsmlProtocol != WitsmlProtocol.Soap && !string.IsNullOrWhiteSpace(wellUid) && !string.IsNullOrWhiteSpace(wellboreUid)) ? eh.WitsmlProtocol : WitsmlProtocol.Soap;
             Task<ICollection<LogObject>> SoapCall() => logObjectService.GetLogs(wellUid, wellboreUid);
             Task<ICollection<LogObject>> EtpCall() => etpLogService.GetLogs(wellUid, wellboreUid, cancellationToken);
             return await protocolCoordinator.ExecuteOkAsync(httpContext, protocol, SoapCall, EtpCall);
@@ -29,7 +29,7 @@ namespace WitsmlExplorer.Api.HttpHandlers
         public static async Task<IResult> GetLog(HttpContext httpContext, string wellUid, string wellboreUid, string logUid, ILogObjectService logObjectService, IEtpLogService etpLogService, IProtocolCoordinator protocolCoordinator, CancellationToken cancellationToken)
         {
             EssentialHeaders eh = new(httpContext?.Request);
-            var protocol = (eh.WitsmlProtocol == WitsmlProtocol.Etp && !string.IsNullOrWhiteSpace(wellUid) && !string.IsNullOrWhiteSpace(wellboreUid)) ? WitsmlProtocol.Etp : WitsmlProtocol.Soap;
+            var protocol = (eh.WitsmlProtocol != WitsmlProtocol.Soap && !string.IsNullOrWhiteSpace(wellUid) && !string.IsNullOrWhiteSpace(wellboreUid)) ? eh.WitsmlProtocol : WitsmlProtocol.Soap;
             Task<LogObject> SoapCall() => logObjectService.GetLog(wellUid, wellboreUid, logUid);
             Task<LogObject> EtpCall() => etpLogService.GetLog(wellUid, wellboreUid, logUid, cancellationToken);
             return await protocolCoordinator.ExecuteOkAsync(httpContext, protocol, SoapCall, EtpCall);
@@ -40,7 +40,7 @@ namespace WitsmlExplorer.Api.HttpHandlers
         public static async Task<IResult> GetLogCurveInfo(HttpContext httpContext, string wellUid, string wellboreUid, string logUid, ILogObjectService logObjectService, IEtpLogService etpLogService, IProtocolCoordinator protocolCoordinator, CancellationToken cancellationToken)
         {
             EssentialHeaders eh = new(httpContext?.Request);
-            var protocol = (eh.WitsmlProtocol == WitsmlProtocol.Etp && !string.IsNullOrWhiteSpace(wellUid) && !string.IsNullOrWhiteSpace(wellboreUid)) ? WitsmlProtocol.Etp : WitsmlProtocol.Soap;
+            var protocol = (eh.WitsmlProtocol != WitsmlProtocol.Soap && !string.IsNullOrWhiteSpace(wellUid) && !string.IsNullOrWhiteSpace(wellboreUid)) ? eh.WitsmlProtocol : WitsmlProtocol.Soap;
             Task<ICollection<LogCurveInfo>> SoapCall() => logObjectService.GetLogCurveInfo(wellUid, wellboreUid, logUid);
             Task<ICollection<LogCurveInfo>> EtpCall() => etpLogService.GetLogCurveInfo(wellUid, wellboreUid, logUid, cancellationToken);
             return await protocolCoordinator.ExecuteOkAsync(httpContext, protocol, SoapCall, EtpCall);
@@ -68,12 +68,12 @@ namespace WitsmlExplorer.Api.HttpHandlers
             IEtpLogService etpLogService,
             IProtocolCoordinator protocolCoordinator,
             CancellationToken cancellationToken)
-        {   
+        {
             protocolCoordinator.SetSoapProtocolHeader(httpContext);
             if (mnemonics.Any())
             {
                 EssentialHeaders eh = new(httpContext?.Request);
-                var protocol = (eh.WitsmlProtocol == WitsmlProtocol.Etp && !string.IsNullOrWhiteSpace(wellUid) && !string.IsNullOrWhiteSpace(wellboreUid)) ? WitsmlProtocol.Etp : WitsmlProtocol.Soap;
+                var protocol = (eh.WitsmlProtocol != WitsmlProtocol.Soap && !string.IsNullOrWhiteSpace(wellUid) && !string.IsNullOrWhiteSpace(wellboreUid)) ? eh.WitsmlProtocol : WitsmlProtocol.Soap;
                 Task<LogData> SoapCall() => logObjectService.ReadLogData(wellUid, wellboreUid, logUid, mnemonics.ToList(), startIndexIsInclusive, startIndex, endIndex, loadAllData, CancellationToken.None);
                 Task<LogData> EtpCall() => etpLogService.ReadLogData(wellUid, wellboreUid, logUid, mnemonics.ToList(), startIndexIsInclusive, startIndex, endIndex, loadAllData, streaming, streamId, cancellationToken);
 
@@ -103,10 +103,10 @@ namespace WitsmlExplorer.Api.HttpHandlers
             if (mnemonics.Any())
             {
                 EssentialHeaders eh = new(httpContext?.Request);
-                var protocol = (eh.WitsmlProtocol == WitsmlProtocol.Etp && !string.IsNullOrWhiteSpace(wellUid) && !string.IsNullOrWhiteSpace(wellboreUid)) ? WitsmlProtocol.Etp : WitsmlProtocol.Soap;
+                var protocol = (eh.WitsmlProtocol != WitsmlProtocol.Soap && !string.IsNullOrWhiteSpace(wellUid) && !string.IsNullOrWhiteSpace(wellboreUid)) ? eh.WitsmlProtocol : WitsmlProtocol.Soap;
 
                 Task<bool> SoapCall() => logObjectService.Stream(wellUid, wellboreUid, logUid, mnemonics.ToList(), start, CancellationToken.None);
-                Task<bool> EtpCall() => etpLogService.StartStream(streamId, wellUid, wellboreUid, logUid, mnemonics.ToList(), start,  cancellationToken);
+                Task<bool> EtpCall() => etpLogService.StartStream(streamId, wellUid, wellboreUid, logUid, mnemonics.ToList(), start, cancellationToken);
 
                 return await protocolCoordinator.ExecuteOkAsync(httpContext, protocol, SoapCall, EtpCall);
             }
@@ -130,7 +130,7 @@ namespace WitsmlExplorer.Api.HttpHandlers
             if (mnemonics.Any())
             {
                 EssentialHeaders eh = new(httpContext?.Request);
-                var protocol = eh.WitsmlProtocol == WitsmlProtocol.Etp ? WitsmlProtocol.Etp : WitsmlProtocol.Soap;
+                var protocol = eh.WitsmlProtocol;
 
                 Task<LogData> SoapCall() => logObjectService.ReadStreamedData(CancellationToken.None);
                 Task<LogData> EtpCall() => etpLogService.ReadStreamedData(streamId, cancellationToken);
@@ -157,7 +157,7 @@ namespace WitsmlExplorer.Api.HttpHandlers
             if (mnemonics.Any())
             {
                 EssentialHeaders eh = new(httpContext?.Request);
-                var protocol = eh.WitsmlProtocol == WitsmlProtocol.Etp  ? WitsmlProtocol.Etp : WitsmlProtocol.Soap;
+                var protocol = eh.WitsmlProtocol;
 
                 Task<bool> SoapCall() => logObjectService.StopStream(CancellationToken.None);
                 Task<bool> EtpCall() => etpLogService.StopStream(streamId, cancellationToken);

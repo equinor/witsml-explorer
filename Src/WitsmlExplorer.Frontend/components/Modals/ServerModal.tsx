@@ -32,7 +32,9 @@ import React, {
   SetStateAction,
   useState
 } from "react";
-import AuthorizationService from "services/authorizationService";
+import AuthorizationService, {
+  WitsmlProtocol
+} from "services/authorizationService";
 import NotificationService from "services/notificationService";
 import ServerService from "services/serverService";
 import styled from "styled-components";
@@ -47,7 +49,13 @@ const ServerModal = (props: ServerModalProps): React.ReactElement => {
   const queryClient = useQueryClient();
   const { operationState, dispatchOperation } = useOperationState();
   const { colors, theme } = operationState;
-  const [server, setServer] = useState<Server>(props.server);
+  const [server, setServer] = useState<Server>(() => ({
+    ...props.server,
+    url: isSoapUrl(props.server.url) ? props.server.url : "",
+    etpUrl:
+      props.server.etpUrl ??
+      (isEtpUrl(props.server.url) ? props.server.url : undefined)
+  }));
   const [connectionVerified, setConnectionVerified] = useState<boolean>(false);
   const [displayUrlError, setDisplayUrlError] = useState<boolean>(false);
   const [displayEtpUrlError, setDisplayEtpUrlError] = useState<boolean>(false);
@@ -55,6 +63,7 @@ const ServerModal = (props: ServerModalProps): React.ReactElement => {
     useState<boolean>(false);
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const { connectedServer, setConnectedServer } = useConnectedServer();
+  const protocol = AuthorizationService.witsmlProtocol;
 
   const isAddingNewServer = props.server.id === undefined;
   const labelStyle: CSSProperties = {
@@ -65,23 +74,27 @@ const ServerModal = (props: ServerModalProps): React.ReactElement => {
   };
   const onSubmit = async () => {
     const abortController = new AbortController();
+    const serverToSave = {
+      ...server,
+      url: server.url || server.etpUrl || ""
+    };
 
     setIsLoading(true);
     try {
       if (isAddingNewServer) {
         const freshServer = await ServerService.addServer(
-          server,
+          serverToSave,
           abortController.signal
         );
         if (freshServer) refreshServersQuery(queryClient);
       } else {
         const freshServer = await ServerService.updateServer(
-          server,
+          serverToSave,
           abortController.signal
         );
         if (freshServer) {
           refreshServersQuery(queryClient);
-          AuthorizationService.onServerStateChange(server);
+          AuthorizationService.onServerStateChange(serverToSave);
         }
       }
     } catch (error) {
@@ -103,7 +116,7 @@ const ServerModal = (props: ServerModalProps): React.ReactElement => {
     };
 
     const userCredentialsModalProps: UserCredentialsModalProps = {
-      server,
+      server: { ...server, url: server.url || server.etpUrl || "" },
       confirmText: "Test",
       onConnectionVerified: onVerifyConnection
     };
@@ -129,36 +142,63 @@ const ServerModal = (props: ServerModalProps): React.ReactElement => {
   };
 
   const runUrlValidation = () => {
-    setDisplayUrlError(!isUrlValid(server.url));
+    const url = server.url?.trim() ?? "";
+    setDisplayUrlError(
+      (protocol === WitsmlProtocol.Soap || url.length > 0) && !isUrlValid(url)
+    );
   };
 
   const runEtpUrlValidation = () => {
-    setDisplayEtpUrlError(!isEtpUrlValid(server.etpUrl));
+    const url = server.etpUrl?.trim() ?? "";
+    setDisplayEtpUrlError(
+      (protocol === WitsmlProtocol.Etp || url.length > 0) && !isEtpUrlValid(url)
+    );
   };
 
   const validateForm = () => {
+    const soapUrl = server.url?.trim() ?? "";
+    const etpUrl = server.etpUrl?.trim() ?? "";
+    const soapUrlIsValid =
+      soapUrl.length > 0
+        ? isUrlValid(soapUrl)
+        : protocol !== WitsmlProtocol.Soap;
+    const etpUrlIsValid =
+      etpUrl.length > 0
+        ? isEtpUrlValid(etpUrl)
+        : protocol !== WitsmlProtocol.Etp;
+    const hasEndpoint = soapUrl.length > 0 || etpUrl.length > 0;
+
     return (
       server.name.length !== 0 &&
-      isUrlValid(server.url) &&
-      isEtpUrlValid(server.etpUrl) &&
+      soapUrlIsValid &&
+      etpUrlIsValid &&
+      hasEndpoint &&
       !isNaN(server.depthLogDecimals)
     );
   };
 
   const onChangeUrl = (e: ChangeEvent<HTMLInputElement>) => {
     setConnectionVerified(false);
+    const url = e.target.value;
+    setServer({ ...server, url });
     if (displayUrlError) {
-      runUrlValidation();
+      setDisplayUrlError(
+        (protocol === WitsmlProtocol.Soap || url.trim().length > 0) &&
+          !isUrlValid(url)
+      );
     }
-    setServer({ ...server, url: e.target.value });
   };
 
   const onChangeEtpUrl = (e: ChangeEvent<HTMLInputElement>) => {
     setConnectionVerified(false);
+    const etpUrl = e.target.value;
+    setServer({ ...server, etpUrl: etpUrl || undefined });
     if (displayEtpUrlError) {
-      runEtpUrlValidation();
+      setDisplayEtpUrlError(
+        (protocol === WitsmlProtocol.Etp || etpUrl.trim().length > 0) &&
+          !isEtpUrlValid(etpUrl)
+      );
     }
-    setServer({ ...server, etpUrl: e.target.value || null });
   };
 
   const onChangeName = (e: ChangeEvent<HTMLInputElement>) => {
@@ -179,10 +219,14 @@ const ServerModal = (props: ServerModalProps): React.ReactElement => {
               id="serverUrl"
               defaultValue={server.url}
               variant={displayUrlError ? "error" : null}
-              helperText={displayUrlError ? "Not a valid server url" : ""}
+              helperText={
+                displayUrlError
+                  ? "Enter a valid SOAP endpoint (http:// or https://)."
+                  : "SOAP endpoint. Required for SOAP; optional for ETP or Auto when an ETP URL is provided."
+              }
               onChange={onChangeUrl}
               onBlur={runUrlValidation}
-              required
+              required={protocol === WitsmlProtocol.Soap}
               disabled={props.editDisabled}
             />
             <Label label="ETP URL" style={labelStyle} htmlFor="etpUrl" />
@@ -193,10 +237,11 @@ const ServerModal = (props: ServerModalProps): React.ReactElement => {
               helperText={
                 displayEtpUrlError
                   ? "Not a valid ETP server URL. ETP URL must be a secure WebSocket (wss://)."
-                  : ""
+                  : "Secure WebSocket endpoint (wss://). Required for ETP; optional for SOAP or Auto."
               }
               onChange={onChangeEtpUrl}
               onBlur={runEtpUrlValidation}
+              required={protocol === WitsmlProtocol.Etp}
               disabled={props.editDisabled}
             />
             <Label
@@ -343,7 +388,12 @@ const ServerModal = (props: ServerModalProps): React.ReactElement => {
                 />
               )}
               <Button
-                disabled={displayUrlError || connectionVerified}
+                disabled={
+                  displayUrlError ||
+                  displayEtpUrlError ||
+                  !hasTestableEndpoint(server, protocol) ||
+                  connectionVerified
+                }
                 onClick={showCredentialsModal}
                 variant="outlined"
               >
@@ -383,7 +433,7 @@ export const showDeleteServerModal = (
       refreshServersQuery(queryClient);
     } catch (error) {
       NotificationService.Instance.alertDispatcher.dispatch({
-        serverUrl: new URL(server.url),
+        serverUrl: new URL(server.url || server.etpUrl),
         message: error.message,
         isSuccess: false
       });
@@ -410,22 +460,35 @@ export const showDeleteServerModal = (
 };
 
 const isUrlValid = (url: string) => {
+  return isSoapUrl(url);
+};
+
+const isEtpUrlValid = (url: string) => {
+  if (url === null || url === undefined || url.trim() === "") return true;
+  return isEtpUrl(url);
+};
+
+const isSoapUrl = (url: string) => {
   try {
-    new URL(url);
-    return true;
+    const urlObj = new URL(url);
+    return urlObj.protocol === "http:" || urlObj.protocol === "https:";
   } catch {
     return false;
   }
 };
 
-const isEtpUrlValid = (url: string) => {
-  if (url === null || url === undefined) return true; // ETP url is optional
+const isEtpUrl = (url: string) => {
   try {
-    const urlObj = new URL(url);
-    return urlObj.protocol === "wss:";
+    return new URL(url).protocol === "wss:";
   } catch {
     return false;
   }
+};
+
+const hasTestableEndpoint = (server: Server, protocol: WitsmlProtocol) => {
+  if (protocol === WitsmlProtocol.Soap) return isSoapUrl(server.url);
+  if (protocol === WitsmlProtocol.Etp) return isEtpUrl(server.etpUrl);
+  return isSoapUrl(server.url) || isEtpUrl(server.etpUrl);
 };
 
 const ContentWrapper = styled.div`

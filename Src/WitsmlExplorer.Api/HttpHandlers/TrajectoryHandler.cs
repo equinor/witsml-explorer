@@ -16,7 +16,7 @@ namespace WitsmlExplorer.Api.HttpHandlers
         public static async Task<IResult> GetTrajectories(HttpContext httpContext, string wellUid, string wellboreUid, ITrajectoryService trajectoryService, IEtpTrajectoryService etpTrajectoryService, IProtocolCoordinator protocolCoordinator, CancellationToken cancellationToken)
         {
             EssentialHeaders eh = new(httpContext?.Request);
-            var protocol = (eh.WitsmlProtocol == WitsmlProtocol.Etp && !string.IsNullOrWhiteSpace(wellUid) && !string.IsNullOrWhiteSpace(wellboreUid)) ? WitsmlProtocol.Etp : WitsmlProtocol.Soap;
+            var protocol = (eh.WitsmlProtocol != WitsmlProtocol.Soap && !string.IsNullOrWhiteSpace(wellUid) && !string.IsNullOrWhiteSpace(wellboreUid)) ? eh.WitsmlProtocol : WitsmlProtocol.Soap;
             Task<ICollection<Trajectory>> SoapCall() => trajectoryService.GetTrajectories(wellUid, wellboreUid);
             Task<ICollection<Trajectory>> EtpCall() => etpTrajectoryService.GetTrajectories(wellUid, wellboreUid, cancellationToken);
             return await protocolCoordinator.ExecuteOkAsync(httpContext, protocol, SoapCall, EtpCall);
@@ -26,7 +26,7 @@ namespace WitsmlExplorer.Api.HttpHandlers
         public static async Task<IResult> GetTrajectory(HttpContext httpContext, string wellUid, string wellboreUid, string trajectoryUid, ITrajectoryService trajectoryService, IEtpTrajectoryService etpTrajectoryService, IProtocolCoordinator protocolCoordinator, CancellationToken cancellationToken)
         {
             EssentialHeaders eh = new(httpContext?.Request);
-            var protocol = (eh.WitsmlProtocol == WitsmlProtocol.Etp && !string.IsNullOrWhiteSpace(wellUid) && !string.IsNullOrWhiteSpace(wellboreUid)) ? WitsmlProtocol.Etp : WitsmlProtocol.Soap;
+            var protocol = (eh.WitsmlProtocol != WitsmlProtocol.Soap && !string.IsNullOrWhiteSpace(wellUid) && !string.IsNullOrWhiteSpace(wellboreUid)) ? eh.WitsmlProtocol : WitsmlProtocol.Soap;
             Task<Trajectory> SoapCall() => trajectoryService.GetTrajectory(wellUid, wellboreUid, trajectoryUid);
             Task<Trajectory> EtpCall() => etpTrajectoryService.GetTrajectory(wellUid, wellboreUid, trajectoryUid, cancellationToken);
             return await protocolCoordinator.ExecuteOkAsync(httpContext, protocol, SoapCall, EtpCall);

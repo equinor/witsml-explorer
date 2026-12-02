@@ -7,11 +7,13 @@ using System.Threading.Tasks;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
 using Microsoft.IdentityModel.Tokens;
 
 using Witsml;
 
 using WitsmlExplorer.Api.Configuration;
+using WitsmlExplorer.Api.Middleware;
 using WitsmlExplorer.Api.Models;
 using WitsmlExplorer.Api.Services;
 
@@ -62,30 +64,44 @@ namespace WitsmlExplorer.Api.HttpHandlers
             return new JwtSecurityTokenHandler().WriteToken(token);
         }
 
-        public static async Task<IResult> VerifyUserIsLoggedIn(ConnectionInformation connectionInfo, HttpContext httpContext, [FromServices] ICredentialsService credentialsService)
+        public static async Task<IResult> VerifyUserIsLoggedIn(ConnectionInformation connectionInfo, HttpContext httpContext, [FromServices] ICredentialsService credentialsService, [FromServices] ILoggerFactory loggerFactory)
         {
             EssentialHeaders eh = new(httpContext?.Request);
 
             try
             {
-                if (eh.WitsmlProtocol == WitsmlProtocol.Etp)
+                if (eh.WitsmlProtocol != WitsmlProtocol.Soap
+                    && await credentialsService.IsEtpEndpointConfigured(connectionInfo.ServerUrl))
                 {
                     ServerCredentials etpCredentials = await credentialsService.GetEtpCredentials(eh, connectionInfo.ServerUrl.ToString(), connectionInfo.UserName);
-                    if (etpCredentials == null)
+                    if (etpCredentials != null)
                     {
-                        return TypedResults.Unauthorized();
+                        try
+                        {
+                            await credentialsService.VerifyEtpCredentials(etpCredentials);
+                            return TypedResults.Ok();
+                        }
+                        catch (Exception exception) when (
+                            eh.WitsmlProtocol == WitsmlProtocol.Auto
+                            && EtpConnectionUnavailable.IsUnavailable(exception))
+                        {
+                            loggerFactory.CreateLogger(nameof(AuthorizeHandler)).LogWarning(exception,
+                                "ETP user verification failed for {server}. Falling back to SOAP.",
+                                connectionInfo.ServerUrl);
+                        }
                     }
-                    await credentialsService.VerifyEtpCredentials(etpCredentials);
                 }
-                else
+
+                if (eh.WitsmlProtocol == WitsmlProtocol.Etp)
+                    return TypedResults.Unauthorized();
+
+                ServerCredentials soapCredentials = credentialsService.GetSoapCredentials(eh, connectionInfo.ServerUrl.ToString(), connectionInfo.UserName);
+                if (soapCredentials == null)
                 {
-                    ServerCredentials soapCredentials = credentialsService.GetSoapCredentials(eh, connectionInfo.ServerUrl.ToString(), connectionInfo.UserName);
-                    if (soapCredentials == null)
-                    {
-                        return TypedResults.Unauthorized();
-                    }
-                    await credentialsService.VerifySoapCredentials(soapCredentials);
+                    return TypedResults.Unauthorized();
                 }
+
+                await credentialsService.VerifySoapCredentials(soapCredentials);
             }
             catch (Exception)
             {
