@@ -115,8 +115,13 @@ const ServerModal = (props: ServerModalProps): React.ReactElement => {
       dispatchOperation({ type: OperationType.HideModal });
     };
 
+    const etpUrl = server.etpUrl?.trim();
+    const testUrl =
+      protocol === WitsmlProtocol.Etp && etpUrl
+        ? etpUrl
+        : server.url || server.etpUrl || "";
     const userCredentialsModalProps: UserCredentialsModalProps = {
-      server: { ...server, url: server.url || server.etpUrl || "" },
+      server: { ...server, url: testUrl },
       confirmText: "Test",
       onConnectionVerified: onVerifyConnection
     };
