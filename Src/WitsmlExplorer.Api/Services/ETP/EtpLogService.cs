@@ -6,7 +6,6 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using Energistics.Datatypes.ChannelData;
-using Energistics.Datatypes.Object;
 using Energistics.Protocol.ChannelStreaming;
 
 using Microsoft.AspNetCore.Mvc.Filters;
@@ -56,12 +55,25 @@ namespace WitsmlExplorer.Api.Services.ETP
 
         public async Task<ICollection<LogObject>> GetLogs(string wellUid, string wellboreUid, CancellationToken? cancellationToken)
         {
-            var client = await GetEtpClient(cancellationToken);
+            var ct = cancellationToken ?? CancellationToken.None;
+            var client = await GetEtpClient(ct);
             var uri = EtpUriHelper.CreateObjectUri(wellUid, wellboreUid, EntityType.Log);
-            var resources = await client.GetResourcesAsync(uri, cancellationToken ?? CancellationToken.None);
-            var logs = resources.Select(MapResourceToLog).ToList();
+            var resources = await client.GetResourcesAsync(uri, ct);
+            var logs = new List<LogObject>(resources.Count);
 
-            return logs;
+            foreach (var resource in resources)
+            {
+                var objList = await client.GetObjectAsWitsmlAsync<WitsmlLogs>(resource.uri, ct);
+                var log = objList?.Logs?.FirstOrDefault();
+                if (string.IsNullOrWhiteSpace(log?.IndexType))
+                {
+                    throw new InvalidOperationException($"ETP log '{resource.uri}' did not return log header/index metadata.");
+                }
+
+                logs.Add(LogObject.FromWitsml(log));
+            }
+
+            return logs.OrderBy(log => log.Name).ToList();
         }
 
         public async Task<LogData> ReadLogData(string wellUid, string wellboreUid, string logUid, List<string> mnemonics,
@@ -216,7 +228,7 @@ namespace WitsmlExplorer.Api.Services.ETP
                 }
             }
 
-            var channelData = await client.GetChannelRangeDataAsync(channelIds, startIndex, endIndex, MaxRows,  ct);
+            var channelData = await client.GetChannelRangeDataAsync(channelIds, startIndex, endIndex, MaxRows, ct);
 
             var dataByIndex = new Dictionary<long, Dictionary<string, LogDataValue>>();
 
@@ -259,7 +271,7 @@ namespace WitsmlExplorer.Api.Services.ETP
 
             var direction = firstChannel.indexes[0].direction.ToString();
 
-            List<long> keys = [.. dataByIndex.Keys];
+            List<long> keys = [..dataByIndex.Keys];
 
             if (string.Equals(direction, "Decreasing", StringComparison.OrdinalIgnoreCase))
             {
@@ -273,7 +285,7 @@ namespace WitsmlExplorer.Api.Services.ETP
 
             int limit = Math.Min(keys.Count, MaxRows);
 
-            List<Dictionary<string, LogDataValue>> dataRows = new (limit);
+            List<Dictionary<string, LogDataValue>> dataRows = new(limit);
             long? first = null;
             for (int i = 0; i < limit; i++)
             {
@@ -290,7 +302,7 @@ namespace WitsmlExplorer.Api.Services.ETP
             }
 
 
-             var mnemonicLookup = channelRecords.Values.Where(x => !string.IsNullOrWhiteSpace(x.channelName)).ToDictionary(x => x.channelName, x => x.uom);
+            var mnemonicLookup = channelRecords.Values.Where(x => !string.IsNullOrWhiteSpace(x.channelName)).ToDictionary(x => x.channelName, x => x.uom);
 
             List<CurveSpecification> curveSpecifications = new(channelMnemonicById.Count + 1);
 
@@ -317,7 +329,7 @@ namespace WitsmlExplorer.Api.Services.ETP
                 curveSpecifications.Add(new CurveSpecification
                 {
                     Mnemonic = mnemonic,
-                    Unit = uom 
+                    Unit = uom
                 });
             }
 
@@ -503,7 +515,7 @@ namespace WitsmlExplorer.Api.Services.ETP
             var ct = cancellationToken ?? CancellationToken.None;
             var streamState = _streamState.GetSnapshot(streamId);
             var client = streamState.Client;
-            if(client == null)
+            if (client == null)
             {
                 return true;
             }
@@ -602,7 +614,7 @@ namespace WitsmlExplorer.Api.Services.ETP
                 };
             }
 
-            List<long> keys = [.. dataByIndex.Keys];
+            List<long> keys = [..dataByIndex.Keys];
             if (string.Equals(direction, "Decreasing", StringComparison.OrdinalIgnoreCase))
             {
                 keys.Sort((a, b) => b.CompareTo(a));
@@ -675,19 +687,5 @@ namespace WitsmlExplorer.Api.Services.ETP
         }
 
 
-        private LogObject MapResourceToLog(Resource resource)
-        {
-            return new LogObject
-            {
-                Uid = EtpUriHelper.GetObjectUid(resource.uri, EntityType.Log),
-                Name = resource.name,
-                WellboreUid = EtpUriHelper.GetWellboreUid(resource.uri),
-                WellUid = EtpUriHelper.GetWellUid(resource.uri),
-                CommonData = new CommonData
-                {
-                    DTimLastChange = ToUtcDateTimeLastChange(resource.lastChanged)
-                }
-            };
-        }
     }
 }

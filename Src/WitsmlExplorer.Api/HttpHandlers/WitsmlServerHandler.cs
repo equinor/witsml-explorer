@@ -30,10 +30,8 @@ namespace WitsmlExplorer.Api.HttpHandlers
         [Produces(typeof(Server))]
         public static async Task<IResult> CreateWitsmlServer(Server witsmlServer, [FromServices] IDocumentRepository<Server, Guid> witsmlServerRepository)
         {
-            if (!ValidateUrl(witsmlServer))
-                return TypedResults.BadRequest("Not valid server URL.");
-            if (!ValidateEtpUrl(witsmlServer))
-                return TypedResults.BadRequest("Not valid ETP server URL. ETP URL must be a secure WebSocket (wss://).");
+            if (!NormalizeAndValidateUrls(witsmlServer))
+                return TypedResults.BadRequest("Provide a valid SOAP endpoint (http/https) or ETP endpoint (wss).");
             Server inserted = await witsmlServerRepository.CreateDocumentAsync(witsmlServer);
             return TypedResults.Ok(inserted);
         }
@@ -42,32 +40,45 @@ namespace WitsmlExplorer.Api.HttpHandlers
         public static async Task<IResult> UpdateWitsmlServer(Guid witsmlServerId, Server witsmlServer, [FromServices] IDocumentRepository<Server, Guid> witsmlServerRepository)
         {
 
-            if (!ValidateUrl(witsmlServer))
-                return TypedResults.BadRequest("Not valid server URL.");
-            if (!ValidateEtpUrl(witsmlServer))
-                return TypedResults.BadRequest("Not valid ETP server URL. ETP URL must be a secure WebSocket (wss://).");
+            if (!NormalizeAndValidateUrls(witsmlServer))
+                return TypedResults.BadRequest("Provide a valid SOAP endpoint (http/https) or ETP endpoint (wss).");
             Server updatedServer = await witsmlServerRepository.UpdateDocumentAsync(witsmlServerId, witsmlServer);
             return TypedResults.Ok(updatedServer);
         }
 
-        private static bool ValidateUrl(Server witsmlServer)
+        private static bool NormalizeAndValidateUrls(Server witsmlServer)
         {
-            var uri = witsmlServer.Url;
-            bool isValidUrl = uri?.IsAbsoluteUri == true
-                              && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps);
-            return isValidUrl;
+            Uri soapUrl = witsmlServer.Url;
+            Uri etpUrl = witsmlServer.EtpUrl;
+            bool hasValidSoapUrl = IsSoapUrl(soapUrl);
+            bool hasValidEtpUrl = IsEtpUrl(etpUrl);
+
+            if (etpUrl != null && !hasValidEtpUrl)
+                return false;
+
+            if (soapUrl != null && !hasValidSoapUrl
+                && !(hasValidEtpUrl && soapUrl.Equals(etpUrl)))
+                return false;
+
+            if (!hasValidSoapUrl && !hasValidEtpUrl)
+                return false;
+
+            if (!hasValidSoapUrl)
+                witsmlServer.Url = etpUrl;
+
+            return true;
         }
 
-        private static bool ValidateEtpUrl(Server witsmlServer)
+        private static bool IsSoapUrl(Uri uri)
         {
-            var uri = witsmlServer.EtpUrl;
+            return uri?.IsAbsoluteUri == true
+                   && (uri.Scheme == Uri.UriSchemeHttp
+                       || uri.Scheme == Uri.UriSchemeHttps);
+        }
 
-            if (uri == null)
-                return true; // EtpUrl is optional.
-
-            bool isValidUrl = uri?.IsAbsoluteUri == true
-                              && uri.Scheme == Uri.UriSchemeWss;
-            return isValidUrl;
+        private static bool IsEtpUrl(Uri uri)
+        {
+            return uri?.IsAbsoluteUri == true && uri.Scheme == Uri.UriSchemeWss;
         }
 
         [ProducesResponseType(StatusCodes.Status204NoContent)]

@@ -225,7 +225,7 @@ const ServerManager = (): React.ReactElement => {
         <Table.Head>
           <Table.Row>
             <Table.Cell style={CellHeaderStyle}>Server Name</Table.Cell>
-            <Table.Cell style={CellHeaderStyle}>Server</Table.Cell>
+            <Table.Cell style={CellHeaderStyle}>Endpoints</Table.Cell>
             <Table.Cell style={CellHeaderStyle}>Username</Table.Cell>
             <Table.Cell style={CellHeaderStyle} />
             <Table.Cell style={CellHeaderStyle}>Status</Table.Cell>
@@ -251,13 +251,29 @@ const ServerManager = (): React.ReactElement => {
                   )}
                 </Table.Cell>
                 <Table.Cell style={CellStyle}>
-                  {server.url}
+                  {server.url?.match(/^https?:\/\//i) && (
+                    <>
+                      <span style={{ color: colors.text.staticIconsTertiary }}>
+                        SOAP:{" "}
+                      </span>
+                      {server.url}
+                    </>
+                  )}
                   {server.etpUrl && (
                     <>
-                      <br />
+                      {server.url?.match(/^https?:\/\//i) && <br />}
                       <span style={{ color: colors.text.staticIconsTertiary }}>
-                        {server.etpUrl}
+                        ETP:{" "}
                       </span>
+                      {server.etpUrl}
+                    </>
+                  )}
+                  {!server.etpUrl && server.url?.match(/^wss:\/\//i) && (
+                    <>
+                      <span style={{ color: colors.text.staticIconsTertiary }}>
+                        ETP:{" "}
+                      </span>
+                      {server.url}
                     </>
                   )}
                 </Table.Cell>

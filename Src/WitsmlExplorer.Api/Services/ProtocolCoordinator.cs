@@ -54,15 +54,20 @@ namespace WitsmlExplorer.Api.Services
         {
             if (requestedProtocol == WitsmlProtocol.Etp)
             {
+                var result = await etpCall();
+                return (result, WitsmlProtocol.Etp);
+            }
+
+            if (requestedProtocol == WitsmlProtocol.Auto)
+            {
                 try
                 {
                     var result = await etpCall();
                     return (result, WitsmlProtocol.Etp);
                 }
-                catch (EtpEndpointNotConfiguredException)
+                catch (Exception exception) when (EtpConnectionUnavailable.IsUnavailable(exception))
                 {
-                    // Fallback to SOAP only when ETP endpoint is not configured for the target server. Other errors will propagate to the caller.
-                    _logger.LogDebug("ETP endpoint not configured for target server. Falling back to SOAP.");
+                    _logger.LogWarning(exception, "ETP is unavailable. Falling back to SOAP.");
                 }
             }
 

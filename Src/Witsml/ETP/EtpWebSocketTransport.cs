@@ -71,7 +71,14 @@ public abstract class EtpWebSocketTransport : IAsyncDisposable
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeoutCts.CancelAfter(TimeSpan.FromSeconds(30));
 
-            await webSocket.ConnectAsync(options.Endpoint, timeoutCts.Token);
+            try
+            {
+                await webSocket.ConnectAsync(options.Endpoint, timeoutCts.Token);
+            }
+            catch (OperationCanceledException exception) when (timeoutCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+            {
+                throw new TimeoutException("Timed out connecting to the ETP WebSocket endpoint.", exception);
+            }
 
             if (!string.Equals(webSocket.SubProtocol, WebSocketSubProtocol, StringComparison.Ordinal))
             {

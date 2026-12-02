@@ -18,7 +18,7 @@ namespace WitsmlExplorer.Api.HttpHandlers
         public static async Task<IResult> GetMessages(HttpContext httpContext, string wellUid, string wellboreUid, IMessageObjectService messageService, IEtpMessageObjectService etpMessageService, IProtocolCoordinator protocolCoordinator, CancellationToken cancellationToken)
         {
             EssentialHeaders eh = new(httpContext?.Request);
-            var protocol = (eh.WitsmlProtocol == WitsmlProtocol.Etp && !string.IsNullOrWhiteSpace(wellUid) && !string.IsNullOrWhiteSpace(wellboreUid)) ? WitsmlProtocol.Etp : WitsmlProtocol.Soap;
+            var protocol = (eh.WitsmlProtocol != WitsmlProtocol.Soap && !string.IsNullOrWhiteSpace(wellUid) && !string.IsNullOrWhiteSpace(wellboreUid)) ? eh.WitsmlProtocol : WitsmlProtocol.Soap;
             Task<ICollection<MessageObject>> SoapCall() => messageService.GetMessageObjects(wellUid, wellboreUid);
             Task<ICollection<MessageObject>> EtpCall() => etpMessageService.GetMessageObjects(wellUid, wellboreUid, cancellationToken);
             return await protocolCoordinator.ExecuteOkAsync(httpContext, protocol, SoapCall, EtpCall);
@@ -27,7 +27,7 @@ namespace WitsmlExplorer.Api.HttpHandlers
         public static async Task<IResult> GetMessage(HttpContext httpContext, string wellUid, string wellboreUid, string messageUid, IMessageObjectService messageService, IEtpMessageObjectService etpMessageService, IProtocolCoordinator protocolCoordinator, CancellationToken cancellationToken)
         {
             EssentialHeaders eh = new(httpContext?.Request);
-            var protocol = (eh.WitsmlProtocol == WitsmlProtocol.Etp && !string.IsNullOrWhiteSpace(wellUid) && !string.IsNullOrWhiteSpace(wellboreUid)) ? WitsmlProtocol.Etp : WitsmlProtocol.Soap;
+            var protocol = (eh.WitsmlProtocol != WitsmlProtocol.Soap && !string.IsNullOrWhiteSpace(wellUid) && !string.IsNullOrWhiteSpace(wellboreUid)) ? eh.WitsmlProtocol : WitsmlProtocol.Soap;
             Task<MessageObject> SoapCall() => messageService.GetMessageObject(wellUid, wellboreUid, messageUid);
             Task<MessageObject> EtpCall() => etpMessageService.GetMessageObject(wellUid, wellboreUid, messageUid, cancellationToken);
             return await protocolCoordinator.ExecuteOkAsync(httpContext, protocol, SoapCall, EtpCall);

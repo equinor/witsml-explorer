@@ -261,6 +261,42 @@ namespace WitsmlExplorer.Api.Tests.Services
         }
 
         [Fact]
+        public async Task IsEtpEndpointConfigured_DirectEtpEndpoint_ReturnTrue()
+        {
+            Uri etpServer = new("wss://unsaved.etp.url.com/petrovault/etp");
+
+            bool isConfigured = await _basicCredentialsService.IsEtpEndpointConfigured(etpServer);
+
+            Assert.True(isConfigured);
+        }
+
+        [Fact]
+        public async Task GetEtpCredentials_DirectEtpEndpointInCache_ReturnEtpCredentials()
+        {
+            string userId = "username";
+            string cacheId = Guid.NewGuid().ToString();
+            string etpServer = "wss://unsaved.etp.url.com/petrovault/etp";
+            ServerCredentials credentials = new()
+            {
+                UserId = userId,
+                Password = "dummypassword",
+                Host = new Uri(etpServer)
+            };
+
+            Mock<IEssentialHeaders> headersMock = new();
+            headersMock.Setup(x => x.GetCookieValue()).Returns(cacheId);
+
+            _basicCredentialsService.CacheCredentials(cacheId, credentials, 1.0, n => n);
+            ServerCredentials etpCredentials = await _basicCredentialsService.GetEtpCredentials(headersMock.Object, etpServer, userId);
+
+            Assert.NotNull(etpCredentials);
+            Assert.Equal(new Uri(etpServer), etpCredentials.Host);
+            Assert.Equal(credentials.UserId, etpCredentials.UserId);
+            Assert.Equal(credentials.Password, etpCredentials.Password);
+            _basicCredentialsService.RemoveAllCachedCredentials();
+        }
+
+        [Fact]
         public async Task GetEtpCredentials_ValidTokenAndRoles_ReturnSystemEtpCredentials()
         {
             string soapServer = "http://some.url.com";
