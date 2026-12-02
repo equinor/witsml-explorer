@@ -408,7 +408,7 @@ namespace WitsmlExplorer.Api.Services
                 }
             }
 
-            return creds;
+            return creds == null ? null : new ServerCredentials(soapServer, creds, creds.CredentialId);
         }
 
         public async Task<ServerCredentials> GetEtpCredentials(
