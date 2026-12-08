@@ -73,7 +73,8 @@ namespace WitsmlExplorer.Api.HttpHandlers
             if (mnemonics.Any())
             {
                 EssentialHeaders eh = new(httpContext?.Request);
-                var protocol = (eh.WitsmlProtocol != WitsmlProtocol.Soap && !string.IsNullOrWhiteSpace(wellUid) && !string.IsNullOrWhiteSpace(wellboreUid)) ? eh.WitsmlProtocol : WitsmlProtocol.Soap;
+                var requestedProtocol = eh.WitsmlProtocol == WitsmlProtocol.Auto && loadAllData && !streaming ? WitsmlProtocol.Soap : eh.WitsmlProtocol;
+                var protocol = (requestedProtocol != WitsmlProtocol.Soap && !string.IsNullOrWhiteSpace(wellUid) && !string.IsNullOrWhiteSpace(wellboreUid)) ? requestedProtocol : WitsmlProtocol.Soap;
                 Task<LogData> SoapCall() => logObjectService.ReadLogData(wellUid, wellboreUid, logUid, mnemonics.ToList(), startIndexIsInclusive, startIndex, endIndex, loadAllData, CancellationToken.None);
                 Task<LogData> EtpCall() => etpLogService.ReadLogData(wellUid, wellboreUid, logUid, mnemonics.ToList(), startIndexIsInclusive, startIndex, endIndex, loadAllData, streaming, streamId, cancellationToken);
 
