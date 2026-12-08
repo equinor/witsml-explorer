@@ -17,7 +17,7 @@ namespace WitsmlExplorer.Api.HttpHandlers
         public static async Task<IResult> GetAttachments(HttpContext httpContext, string wellUid, string wellboreUid, IAttachmentService attachmentService, IEtpAttachmentService etpAttachmentService, IProtocolCoordinator protocolCoordinator, CancellationToken cancellationToken)
         {
             EssentialHeaders eh = new(httpContext?.Request);
-            var protocol = (eh.WitsmlProtocol == WitsmlProtocol.Etp && !string.IsNullOrWhiteSpace(wellUid) && !string.IsNullOrWhiteSpace(wellboreUid)) ? WitsmlProtocol.Etp : WitsmlProtocol.Soap;
+            var protocol = (eh.WitsmlProtocol != WitsmlProtocol.Soap && !string.IsNullOrWhiteSpace(wellUid) && !string.IsNullOrWhiteSpace(wellboreUid)) ? eh.WitsmlProtocol : WitsmlProtocol.Soap;
             Task<ICollection<Attachment>> SoapCall() => attachmentService.GetAttachments(wellUid, wellboreUid);
             Task<ICollection<Attachment>> EtpCall() => etpAttachmentService.GetAttachments(wellUid, wellboreUid, cancellationToken);
             return await protocolCoordinator.ExecuteOkAsync(httpContext, protocol, SoapCall, EtpCall);
@@ -27,7 +27,7 @@ namespace WitsmlExplorer.Api.HttpHandlers
         public static async Task<IResult> GetAttachment(HttpContext httpContext, string wellUid, string wellboreUid, string attachmentUid, IAttachmentService attachmentService, IEtpAttachmentService etpAttachmentService, IProtocolCoordinator protocolCoordinator, CancellationToken cancellationToken)
         {
             EssentialHeaders eh = new(httpContext?.Request);
-            var protocol = (eh.WitsmlProtocol == WitsmlProtocol.Etp && !string.IsNullOrWhiteSpace(wellUid) && !string.IsNullOrWhiteSpace(wellboreUid)) ? WitsmlProtocol.Etp : WitsmlProtocol.Soap;
+            var protocol = (eh.WitsmlProtocol != WitsmlProtocol.Soap && !string.IsNullOrWhiteSpace(wellUid) && !string.IsNullOrWhiteSpace(wellboreUid)) ? eh.WitsmlProtocol : WitsmlProtocol.Soap;
             Task<Attachment> SoapCall() => attachmentService.GetAttachment(wellUid, wellboreUid, attachmentUid);
             Task<Attachment> EtpCall() => etpAttachmentService.GetAttachment(wellUid, wellboreUid, attachmentUid, cancellationToken);
             return await protocolCoordinator.ExecuteOkAsync(httpContext, protocol, SoapCall, EtpCall);

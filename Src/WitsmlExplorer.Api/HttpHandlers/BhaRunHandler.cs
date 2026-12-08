@@ -17,7 +17,7 @@ namespace WitsmlExplorer.Api.HttpHandlers
         public static async Task<IResult> GetBhaRuns(HttpContext httpContext, string wellUid, string wellboreUid, IBhaRunService bhaRunService, IEtpBhaRunService etpBhaRunService, IProtocolCoordinator protocolCoordinator, CancellationToken cancellationToken)
         {
             EssentialHeaders eh = new(httpContext?.Request);
-            var protocol = (eh.WitsmlProtocol == WitsmlProtocol.Etp && !string.IsNullOrWhiteSpace(wellUid) && !string.IsNullOrWhiteSpace(wellboreUid)) ? WitsmlProtocol.Etp : WitsmlProtocol.Soap;
+            var protocol = (eh.WitsmlProtocol != WitsmlProtocol.Soap && !string.IsNullOrWhiteSpace(wellUid) && !string.IsNullOrWhiteSpace(wellboreUid)) ? eh.WitsmlProtocol : WitsmlProtocol.Soap;
             Task<ICollection<BhaRun>> SoapCall() => bhaRunService.GetBhaRuns(wellUid, wellboreUid);
             Task<ICollection<BhaRun>> EtpCall() => etpBhaRunService.GetBhaRuns(wellUid, wellboreUid, cancellationToken);
             return await protocolCoordinator.ExecuteOkAsync(httpContext, protocol, SoapCall, EtpCall);
@@ -26,7 +26,7 @@ namespace WitsmlExplorer.Api.HttpHandlers
         public static async Task<IResult> GetBhaRun(HttpContext httpContext, string wellUid, string wellboreUid, string bhaRunUid, IBhaRunService bhaRunService, IEtpBhaRunService etpBhaRunService, IProtocolCoordinator protocolCoordinator, CancellationToken cancellationToken)
         {
             EssentialHeaders eh = new(httpContext?.Request);
-            var protocol = (eh.WitsmlProtocol == WitsmlProtocol.Etp && !string.IsNullOrWhiteSpace(wellUid) && !string.IsNullOrWhiteSpace(wellboreUid)) ? WitsmlProtocol.Etp : WitsmlProtocol.Soap;
+            var protocol = (eh.WitsmlProtocol != WitsmlProtocol.Soap && !string.IsNullOrWhiteSpace(wellUid) && !string.IsNullOrWhiteSpace(wellboreUid)) ? eh.WitsmlProtocol : WitsmlProtocol.Soap;
             Task<BhaRun> SoapCall() => bhaRunService.GetBhaRun(wellUid, wellboreUid, bhaRunUid);
             Task<BhaRun> EtpCall() => etpBhaRunService.GetBhaRun(wellUid, wellboreUid, bhaRunUid, cancellationToken);
             return await protocolCoordinator.ExecuteOkAsync(httpContext, protocol, SoapCall, EtpCall);

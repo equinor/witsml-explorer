@@ -12,6 +12,7 @@ using Witsml.Data;
 using Witsml.Data.Rig;
 using Witsml.ServiceReference;
 
+using WitsmlExplorer.Api.Middleware;
 using WitsmlExplorer.Api.Models;
 using WitsmlExplorer.Api.Services;
 
@@ -120,6 +121,36 @@ namespace WitsmlExplorer.Api.Tests.Services
 
             IEnumerable<ObjectOnWellbore> result = await _service.GetObjectsIdOnly(uidWell, uidWellbore, EntityType.Message);
             Assert.Empty(result);
+        }
+
+        [Fact]
+        public async Task GetExpandableObjectsCount_ProviderThrows_PropagatesCredentialFailure()
+        {
+            Mock<IWitsmlClientProvider> provider = new();
+            WitsmlClientProviderException expected = new("Credentials have expired.", 401, ServerType.Target);
+            provider.Setup(p => p.GetClient()).Throws(expected);
+            ObjectService service = new(provider.Object, Mock.Of<ILogger<ObjectService>>());
+
+            provider.Verify(p => p.GetClient(), Times.Never);
+            var exception = await Assert.ThrowsAsync<WitsmlClientProviderException>(
+                () => service.GetExpandableObjectsCount("uidWell", "uidWellbore"));
+
+            Assert.Same(expected, exception);
+            provider.Verify(p => p.GetClient(), Times.Once);
+        }
+
+        [Fact]
+        public async Task GetExpandableObjectsCount_MissingClient_PropagatesUnauthorized()
+        {
+            Mock<IWitsmlClientProvider> provider = new();
+            provider.Setup(p => p.GetClient()).Returns((IWitsmlClient)null);
+            ObjectService service = new(provider.Object, Mock.Of<ILogger<ObjectService>>());
+
+            var exception = await Assert.ThrowsAsync<WitsmlClientProviderException>(
+                () => service.GetExpandableObjectsCount("uidWell", "uidWellbore"));
+
+            Assert.Equal(401, exception.StatusCode);
+            Assert.Equal(ServerType.Target, exception.Server);
         }
 
         [Fact]

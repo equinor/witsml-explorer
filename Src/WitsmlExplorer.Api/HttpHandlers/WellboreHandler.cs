@@ -17,7 +17,7 @@ namespace WitsmlExplorer.Api.HttpHandlers
         public static async Task<IResult> GetWellbores(HttpContext httpContext, string wellUid, IWellboreService wellboreService, IEtpWellboreService etpWellboreService, IProtocolCoordinator protocolCoordinator, CancellationToken cancellationToken)
         {
             EssentialHeaders eh = new(httpContext?.Request);
-            var protocol = (eh.WitsmlProtocol == WitsmlProtocol.Etp && !string.IsNullOrWhiteSpace(wellUid)) ? WitsmlProtocol.Etp : WitsmlProtocol.Soap; // Remove last condition if we find a reliable way to get all wellbores for all wells that works on all servers via ETP.
+            var protocol = (eh.WitsmlProtocol != WitsmlProtocol.Soap && !string.IsNullOrWhiteSpace(wellUid)) ? eh.WitsmlProtocol : WitsmlProtocol.Soap; // Remove last condition if we find a reliable way to get all wellbores for all wells that works on all servers via ETP.
             Task<IList<Wellbore>> SoapCall() => wellboreService.GetWellbores(wellUid ?? "");
             Task<IList<Wellbore>> EtpCall() => etpWellboreService.GetWellbores(wellUid, cancellationToken);
             return await protocolCoordinator.ExecuteOkAsync(httpContext, protocol, SoapCall, EtpCall);
@@ -27,7 +27,7 @@ namespace WitsmlExplorer.Api.HttpHandlers
         public static async Task<IResult> GetWellbore(HttpContext httpContext, string wellUid, string wellboreUid, IWellboreService wellboreService, IEtpWellboreService etpWellboreService, IProtocolCoordinator protocolCoordinator, CancellationToken cancellationToken)
         {
             EssentialHeaders eh = new(httpContext?.Request);
-            var protocol = (eh.WitsmlProtocol == WitsmlProtocol.Etp && !string.IsNullOrWhiteSpace(wellUid) && !string.IsNullOrWhiteSpace(wellboreUid)) ? WitsmlProtocol.Etp : WitsmlProtocol.Soap; // Remove last conditions if we find a reliable way to get wellbore by uid for all servers via ETP.
+            var protocol = (eh.WitsmlProtocol != WitsmlProtocol.Soap && !string.IsNullOrWhiteSpace(wellUid) && !string.IsNullOrWhiteSpace(wellboreUid)) ? eh.WitsmlProtocol : WitsmlProtocol.Soap; // Remove last conditions if we find a reliable way to get wellbore by uid for all servers via ETP.
             Task<Wellbore> SoapCall() => wellboreService.GetWellbore(wellUid, wellboreUid);
             Task<Wellbore> EtpCall() => etpWellboreService.GetWellbore(wellUid, wellboreUid, cancellationToken);
             return await protocolCoordinator.ExecuteOkAsync(httpContext, protocol, SoapCall, EtpCall);
