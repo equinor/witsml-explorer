@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -6,10 +7,10 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using Energistics.Datatypes.ChannelData;
-using Energistics.Datatypes.Object;
 using Energistics.Protocol.ChannelStreaming;
 
 using Microsoft.AspNetCore.Mvc.Filters;
+using Microsoft.Extensions.Logging;
 
 using Witsml;
 using Witsml.Data;
@@ -28,17 +29,24 @@ namespace WitsmlExplorer.Api.Services.ETP
         Task<bool> StartStream(string streamId, string wellUid, string wellboreUid, string logUid, List<string> mnemonics, string start, CancellationToken? cancellationToken);
         Task<LogData> ReadStreamedData(string streamId, CancellationToken? cancellationToken);
         Task<bool> StopStream(string streamId, CancellationToken? cancellationToken);
+        Task ClearStreamsForUser(string userId, CancellationToken cancellationToken);
     }
 
     public class EtpLogService : EtpService, IEtpLogService
     {
         const int MaxRows = 10_000;
+        private const int MaxConcurrentLogHeaderRequests = 4;
+        private const int MaxLogMetadataCacheEntries = 10_000;
+        private static readonly TimeSpan LogMetadataCacheTimeToLive = TimeSpan.FromSeconds(10);
+        private static readonly ConcurrentDictionary<LogMetadataCacheKey, CachedLogMetadata> LogMetadataCache = new();
         private readonly IChannelMetadataMemoryCache _channelMetadataMemoryCache;
+        private readonly ILogger<EtpLogService> _logger;
         private static readonly EtpLogStreamState _streamState = new();
 
-        public EtpLogService(IEtpClientProvider etpClientProvider, IChannelMetadataMemoryCache channelMetadataMemoryCache) : base(etpClientProvider)
+        public EtpLogService(IEtpClientProvider etpClientProvider, IChannelMetadataMemoryCache channelMetadataMemoryCache, ILogger<EtpLogService> logger) : base(etpClientProvider)
         {
             _channelMetadataMemoryCache = channelMetadataMemoryCache;
+            _logger = logger;
         }
 
         public async Task<LogObject> GetLog(string wellUid, string wellboreUid, string logUid, CancellationToken? cancellationToken)
@@ -56,20 +64,85 @@ namespace WitsmlExplorer.Api.Services.ETP
 
         public async Task<ICollection<LogObject>> GetLogs(string wellUid, string wellboreUid, CancellationToken? cancellationToken)
         {
-            var client = await GetEtpClient(cancellationToken);
+            var ct = cancellationToken ?? CancellationToken.None;
+            var context = await GetEtpClientContext(ct);
+            var client = context.Client;
             var uri = EtpUriHelper.CreateObjectUri(wellUid, wellboreUid, EntityType.Log);
-            var resources = await client.GetResourcesAsync(uri, cancellationToken ?? CancellationToken.None);
-            var logs = resources.Select(MapResourceToLog).ToList();
+            var resources = await client.GetResourcesAsync(uri, ct);
+            var logs = new LogObject[resources.Count];
 
-            return logs;
+            await Parallel.ForEachAsync(
+                Enumerable.Range(0, resources.Count),
+                new ParallelOptions { CancellationToken = ct, MaxDegreeOfParallelism = MaxConcurrentLogHeaderRequests },
+                async (index, token) =>
+                {
+                    var resource = resources[index];
+                    if (string.IsNullOrWhiteSpace(resource?.uri))
+                    {
+                        throw new InvalidOperationException("ETP Discovery returned a log resource without a URI.");
+                    }
+
+                    var cacheKey = new LogMetadataCacheKey(context.SessionKey, resource.uri);
+                    if (TryGetCachedLogMetadata(cacheKey, resource.lastChanged, out var cachedLog))
+                    {
+                        logs[index] = cachedLog;
+                        return;
+                    }
+
+                    var logHeader = await client.GetLogHeaderAsync(resource.uri, token);
+                    if (string.IsNullOrWhiteSpace(logHeader?.IndexType))
+                    {
+                        throw new InvalidOperationException($"ETP log '{resource.uri}' did not return log header/index metadata.");
+                    }
+
+                    var log = LogObject.FromWitsml(logHeader);
+                    logs[index] = log;
+                    CacheLogMetadata(cacheKey, resource.lastChanged, log);
+                });
+
+            return logs.OrderBy(log => log.Name).ToList();
         }
+
+        private static bool TryGetCachedLogMetadata(LogMetadataCacheKey key, long lastChanged, out LogObject log)
+        {
+            log = null;
+            if (!LogMetadataCache.TryGetValue(key, out var cached) ||
+                cached.LastChanged != lastChanged ||
+                cached.ExpiresAt <= DateTimeOffset.UtcNow)
+            {
+                return false;
+            }
+
+            log = cached.Log;
+            return true;
+        }
+
+        private static void CacheLogMetadata(LogMetadataCacheKey key, long lastChanged, LogObject log)
+        {
+            LogMetadataCache[key] = new CachedLogMetadata(lastChanged, DateTimeOffset.UtcNow + LogMetadataCacheTimeToLive, log);
+            var excessEntries = LogMetadataCache.Count - MaxLogMetadataCacheEntries;
+            if (excessEntries <= 0)
+            {
+                return;
+            }
+
+            foreach (var keyToRemove in LogMetadataCache.Keys.Take(excessEntries))
+            {
+                LogMetadataCache.TryRemove(keyToRemove, out _);
+            }
+        }
+
+        private readonly record struct LogMetadataCacheKey(SessionKey SessionKey, string Uri);
+
+        private sealed record CachedLogMetadata(long LastChanged, DateTimeOffset ExpiresAt, LogObject Log);
 
         public async Task<LogData> ReadLogData(string wellUid, string wellboreUid, string logUid, List<string> mnemonics,
             bool startIndexIsInclusive, string start, string end, bool loadAllData, bool stream, string streamId, CancellationToken? cancellationToken)
         {
             if (stream)
             {
-                var streamState = _streamState.GetSnapshot(streamId);
+                var context = await GetEtpClientContext(cancellationToken);
+                var streamState = _streamState.GetSnapshot(context.SessionKey, streamId);
                 var isStreamingStarted = streamState.ChannelMnemonicById.Count > 0 &&
                                          !string.IsNullOrWhiteSpace(streamState.IndexCurveMnemonic);
 
@@ -216,7 +289,7 @@ namespace WitsmlExplorer.Api.Services.ETP
                 }
             }
 
-            var channelData = await client.GetChannelRangeDataAsync(channelIds, startIndex, endIndex, MaxRows,  ct);
+            var channelData = await client.GetChannelRangeDataAsync(channelIds, startIndex, endIndex, MaxRows, ct);
 
             var dataByIndex = new Dictionary<long, Dictionary<string, LogDataValue>>();
 
@@ -259,7 +332,7 @@ namespace WitsmlExplorer.Api.Services.ETP
 
             var direction = firstChannel.indexes[0].direction.ToString();
 
-            List<long> keys = [.. dataByIndex.Keys];
+            List<long> keys = [..dataByIndex.Keys];
 
             if (string.Equals(direction, "Decreasing", StringComparison.OrdinalIgnoreCase))
             {
@@ -273,7 +346,7 @@ namespace WitsmlExplorer.Api.Services.ETP
 
             int limit = Math.Min(keys.Count, MaxRows);
 
-            List<Dictionary<string, LogDataValue>> dataRows = new (limit);
+            List<Dictionary<string, LogDataValue>> dataRows = new(limit);
             long? first = null;
             for (int i = 0; i < limit; i++)
             {
@@ -290,7 +363,7 @@ namespace WitsmlExplorer.Api.Services.ETP
             }
 
 
-             var mnemonicLookup = channelRecords.Values.Where(x => !string.IsNullOrWhiteSpace(x.channelName)).ToDictionary(x => x.channelName, x => x.uom);
+            var mnemonicLookup = channelRecords.Values.Where(x => !string.IsNullOrWhiteSpace(x.channelName)).ToDictionary(x => x.channelName, x => x.uom);
 
             List<CurveSpecification> curveSpecifications = new(channelMnemonicById.Count + 1);
 
@@ -317,7 +390,7 @@ namespace WitsmlExplorer.Api.Services.ETP
                 curveSpecifications.Add(new CurveSpecification
                 {
                     Mnemonic = mnemonic,
-                    Unit = uom 
+                    Unit = uom
                 });
             }
 
@@ -358,7 +431,8 @@ namespace WitsmlExplorer.Api.Services.ETP
         public async Task<bool> StartStream(string streamId, string wellUid, string wellboreUid, string logUid, List<string> mnemonics, string start, CancellationToken? cancellationToken)
         {
             var ct = cancellationToken ?? CancellationToken.None;
-            var client = await GetEtpClient(ct);
+            var context = await GetEtpClientContext(ct);
+            var client = context.Client;
 
             var emls = new List<string>(mnemonics.Count);
             for (int i = 0; i < mnemonics.Count; i++)
@@ -481,10 +555,13 @@ namespace WitsmlExplorer.Api.Services.ETP
 
             if (streamId != "")
             {
-                await client.StartStreamAsync(streamId, channelIds, streamStartIndex, ct);
+                var scopedStreamId = EtpLogStreamState.CreateScopedStreamId(context.SessionKey, streamId);
+                await client.StartStreamAsync(scopedStreamId, channelIds, streamStartIndex, ct);
 
                 _streamState.Set(
+                    context.SessionKey,
                     streamId,
+                    scopedStreamId,
                     channelRecords,
                     channelMnemonicById,
                     indexCurveMnemonic,
@@ -501,30 +578,32 @@ namespace WitsmlExplorer.Api.Services.ETP
         public async Task<bool> StopStream(string streamId, CancellationToken? cancellationToken)
         {
             var ct = cancellationToken ?? CancellationToken.None;
-            var streamState = _streamState.GetSnapshot(streamId);
+            var context = await GetEtpClientContext(ct);
+            var streamState = _streamState.GetSnapshot(context.SessionKey, streamId);
             var client = streamState.Client;
-            if(client == null)
+            if (client == null)
             {
                 return true;
             }
 
             try
             {
-                await client.StopStreamAsync(streamId, ct);
+                await client.StopStreamAsync(streamState.ScopedStreamId, ct);
                 return true;
             }
             finally
             {
-                _streamState.Clear(streamId);
+                _streamState.Clear(context.SessionKey, streamId);
             }
         }
 
         public async Task<LogData> ReadStreamedData(string streamId, CancellationToken? cancellationToken)
         {
             var ct = cancellationToken ?? CancellationToken.None;
-            var streamState = _streamState.GetSnapshot(streamId);
+            var context = await GetEtpClientContext(ct);
+            var streamState = _streamState.GetSnapshot(context.SessionKey, streamId);
             var client = streamState.Client ?? throw new InvalidOperationException("StartStream must be called before ReadStreamedData.");
-            var channelData = await client.ReadStreamedDataAsync(streamId, ct);
+            var channelData = await client.ReadStreamedDataAsync(streamState.ScopedStreamId, ct);
 
             var channelMnemonicById = streamState.ChannelMnemonicById;
             var channelRecordsById = streamState.ChannelRecordsById;
@@ -602,7 +681,7 @@ namespace WitsmlExplorer.Api.Services.ETP
                 };
             }
 
-            List<long> keys = [.. dataByIndex.Keys];
+            List<long> keys = [..dataByIndex.Keys];
             if (string.Equals(direction, "Decreasing", StringComparison.OrdinalIgnoreCase))
             {
                 keys.Sort((a, b) => b.CompareTo(a));
@@ -633,6 +712,24 @@ namespace WitsmlExplorer.Api.Services.ETP
                 CurveSpecifications = curveSpecifications,
                 Data = dataRows
             };
+        }
+
+        public async Task ClearStreamsForUser(string userId, CancellationToken cancellationToken)
+        {
+            foreach (var streamState in _streamState.RemoveByUserId(userId))
+            {
+                try
+                {
+                    await streamState.Client.StopStreamAsync(
+                        streamState.ScopedStreamId,
+                        cancellationToken);
+                }
+                catch (Exception exception)
+                {
+                    _logger.LogWarning(exception,
+                        "Failed to stop an ETP stream while clearing streams for a logged-out user.");
+                }
+            }
         }
 
         private static List<CurveSpecification> BuildCurveSpecifications(
@@ -675,19 +772,5 @@ namespace WitsmlExplorer.Api.Services.ETP
         }
 
 
-        private LogObject MapResourceToLog(Resource resource)
-        {
-            return new LogObject
-            {
-                Uid = EtpUriHelper.GetObjectUid(resource.uri, EntityType.Log),
-                Name = resource.name,
-                WellboreUid = EtpUriHelper.GetWellboreUid(resource.uri),
-                WellUid = EtpUriHelper.GetWellUid(resource.uri),
-                CommonData = new CommonData
-                {
-                    DTimLastChange = ToUtcDateTimeLastChange(resource.lastChanged)
-                }
-            };
-        }
     }
 }

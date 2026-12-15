@@ -16,7 +16,7 @@ namespace WitsmlExplorer.Api.Models
         [JsonPropertyName("name")]
         public string Name { get; init; }
         [JsonPropertyName("url")]
-        public Uri Url { get; init; }
+        public Uri Url { get; set; }
         [JsonPropertyName("etpUrl")]
         public Uri EtpUrl { get; init; }
         [JsonPropertyName("description")]

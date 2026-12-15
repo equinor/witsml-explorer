@@ -29,14 +29,29 @@ namespace WitsmlExplorer.Api.Services.ETP
         }
         public async Task<IEtpClient> GetClient(CancellationToken cancellationToken)
         {
+            var context = await GetClientContext(cancellationToken);
+            return context?.Client;
+        }
+
+        public async Task<EtpClientContext> GetClientContext(CancellationToken cancellationToken)
+        {
             await ThrowIfNoEtpEndpointIsConfigured(_httpHeaders.TargetServer);
 
             var targetCreds = await _credentialsService.GetEtpCredentials(_httpHeaders, _httpHeaders.TargetServer, _httpHeaders.TargetUsername);
-            if (targetCreds == null) return null;
+            if (targetCreds == null)
+            {
+                return null;
+            }
+
+            var userId = _credentialsService.GetCacheId(_httpHeaders);
+            if (string.IsNullOrWhiteSpace(userId))
+            {
+                return null;
+            }
 
             var sessionKey = new SessionKey
             {
-                UserId = _credentialsService.GetCacheId(_httpHeaders) ?? "1234567892138128313182",
+                UserId = userId,
                 Username = _httpHeaders.TargetUsername,
                 ServerUri = targetCreds.Host,
             };
@@ -46,7 +61,8 @@ namespace WitsmlExplorer.Api.Services.ETP
                 Password = targetCreds.Password,
                 ServerUri = targetCreds.Host
             };
-            return await _sessionManager.GetOrCreateSessionAsync(sessionKey, sessionOptions, cancellationToken);
+            var client = await _sessionManager.GetOrCreateSessionAsync(sessionKey, sessionOptions, cancellationToken);
+            return new EtpClientContext(sessionKey, client);
         }
 
         public async Task<IEtpClient> GetSourceClient(CancellationToken cancellationToken)

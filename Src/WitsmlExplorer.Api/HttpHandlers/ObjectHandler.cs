@@ -34,7 +34,7 @@ namespace WitsmlExplorer.Api.HttpHandlers
         public static async Task<IResult> GetObjectsIdOnly(HttpContext httpContext, string wellUid, string wellboreUid, EntityType objectType, IObjectService objectService, IEtpObjectService etpObjectService, IProtocolCoordinator protocolCoordinator, CancellationToken cancellationToken)
         {
             EssentialHeaders eh = new(httpContext?.Request);
-            var protocol = (eh.WitsmlProtocol == WitsmlProtocol.Etp && !string.IsNullOrWhiteSpace(wellUid) && !string.IsNullOrWhiteSpace(wellboreUid)) ? WitsmlProtocol.Etp : WitsmlProtocol.Soap;
+            var protocol = (eh.WitsmlProtocol != WitsmlProtocol.Soap && !string.IsNullOrWhiteSpace(wellUid) && !string.IsNullOrWhiteSpace(wellboreUid)) ? eh.WitsmlProtocol : WitsmlProtocol.Soap;
             Task<ICollection<ObjectOnWellbore>> SoapCall() => objectService.GetObjectsIdOnly(wellUid, wellboreUid, objectType);
             Task<ICollection<ObjectOnWellbore>> EtpCall() => etpObjectService.GetObjectsIdOnly(wellUid, wellboreUid, objectType, cancellationToken);
             return await protocolCoordinator.ExecuteOkAsync(httpContext, protocol, SoapCall, EtpCall);
@@ -44,7 +44,7 @@ namespace WitsmlExplorer.Api.HttpHandlers
         public static async Task<IResult> GetObjectIdOnly(HttpContext httpContext, string wellUid, string wellboreUid, string objectUid, EntityType objectType, IObjectService objectService, IEtpObjectService etpObjectService, IProtocolCoordinator protocolCoordinator, CancellationToken cancellationToken)
         {
             EssentialHeaders eh = new(httpContext?.Request);
-            var protocol = (eh.WitsmlProtocol == WitsmlProtocol.Etp && !string.IsNullOrWhiteSpace(wellUid) && !string.IsNullOrWhiteSpace(wellboreUid) && !string.IsNullOrWhiteSpace(objectUid)) ? WitsmlProtocol.Etp : WitsmlProtocol.Soap;
+            var protocol = (eh.WitsmlProtocol != WitsmlProtocol.Soap && !string.IsNullOrWhiteSpace(wellUid) && !string.IsNullOrWhiteSpace(wellboreUid) && !string.IsNullOrWhiteSpace(objectUid)) ? eh.WitsmlProtocol : WitsmlProtocol.Soap;
             async Task<ObjectOnWellbore> SoapCall()
             {
                 IEnumerable<ObjectOnWellbore> result = await objectService.GetObjectIdOnly(wellUid, wellboreUid, objectUid, objectType);
@@ -58,7 +58,7 @@ namespace WitsmlExplorer.Api.HttpHandlers
         public static async Task<IResult> GetExpandableObjectsCount(HttpContext httpContext, string wellUid, string wellboreUid, IObjectService objectService, IEtpObjectService etpObjectService, IProtocolCoordinator protocolCoordinator, CancellationToken cancellationToken)
         {
             EssentialHeaders eh = new(httpContext?.Request);
-            var protocol = (eh.WitsmlProtocol == WitsmlProtocol.Etp && !string.IsNullOrWhiteSpace(wellUid) && !string.IsNullOrWhiteSpace(wellboreUid)) ? WitsmlProtocol.Etp : WitsmlProtocol.Soap;
+            var protocol = (eh.WitsmlProtocol != WitsmlProtocol.Soap && !string.IsNullOrWhiteSpace(wellUid) && !string.IsNullOrWhiteSpace(wellboreUid)) ? eh.WitsmlProtocol : WitsmlProtocol.Soap;
             Task<Dictionary<EntityType, int>> SoapCall() => objectService.GetExpandableObjectsCount(wellUid, wellboreUid);
             Task<Dictionary<EntityType, int>> EtpCall() => etpObjectService.GetExpandableObjectsCount(wellUid, wellboreUid, cancellationToken);
             return await protocolCoordinator.ExecuteOkAsync(httpContext, protocol, SoapCall, EtpCall);

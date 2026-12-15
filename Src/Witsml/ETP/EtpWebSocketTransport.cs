@@ -19,6 +19,7 @@ public abstract class EtpWebSocketTransport : IAsyncDisposable
     protected const string WebSocketSubProtocol = "energistics-tp";
     private const int ReceiveBufferSize = 16 * 1024;
     private readonly SemaphoreSlim _stateGate = new(1, 1);
+    private readonly SemaphoreSlim _sendGate = new(1, 1);
     private readonly Func<ClientWebSocket> _webSocketFactory;
     private ClientWebSocket _webSocket;
     private CancellationTokenSource _receiveLoopCts;
@@ -71,7 +72,14 @@ public abstract class EtpWebSocketTransport : IAsyncDisposable
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeoutCts.CancelAfter(TimeSpan.FromSeconds(30));
 
-            await webSocket.ConnectAsync(options.Endpoint, timeoutCts.Token);
+            try
+            {
+                await webSocket.ConnectAsync(options.Endpoint, timeoutCts.Token);
+            }
+            catch (OperationCanceledException exception) when (timeoutCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+            {
+                throw new TimeoutException("Timed out connecting to the ETP WebSocket endpoint.", exception);
+            }
 
             if (!string.Equals(webSocket.SubProtocol, WebSocketSubProtocol, StringComparison.Ordinal))
             {
@@ -188,7 +196,15 @@ public abstract class EtpWebSocketTransport : IAsyncDisposable
             throw new InvalidOperationException("The ETP WebSocket transport is not open.");
         }
 
-        await webSocket.SendAsync(payload, messageType, true, cancellationToken);
+        await _sendGate.WaitAsync(cancellationToken);
+        try
+        {
+            await webSocket.SendAsync(payload, messageType, true, cancellationToken);
+        }
+        finally
+        {
+            _sendGate.Release();
+        }
     }
 
     protected virtual Task OnMessageReceivedAsync(ReadOnlyMemory<byte> payload, WebSocketMessageType messageType, CancellationToken cancellationToken) => Task.CompletedTask;

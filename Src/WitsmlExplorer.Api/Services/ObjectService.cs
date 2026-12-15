@@ -151,6 +151,7 @@ namespace WitsmlExplorer.Api.Services
 
         public async Task<Dictionary<EntityType, int>> GetExpandableObjectsCount(string wellUid, string wellboreUid)
         {
+            var client = _witsmlClient;
             List<Task<(EntityType objectType, int count)>> countTasks = _expandableObjects.Select(
                 async (objectType) =>
                 {
@@ -158,7 +159,7 @@ namespace WitsmlExplorer.Api.Services
                     try
                     {
                         // using ReturnElements.Requested should skip fetching well, wellbore, and object names, as opposed to IdOnly
-                        IWitsmlObjectList result = await _witsmlClient.GetFromStoreNullableAsync(query, new OptionsIn(ReturnElements.Requested));
+                        IWitsmlObjectList result = await client.GetFromStoreNullableAsync(query, new OptionsIn(ReturnElements.Requested));
                         return (objectType, result?.Objects?.Count() ?? 0);
                     }
                     catch (Exception e)

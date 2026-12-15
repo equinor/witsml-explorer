@@ -17,7 +17,7 @@ namespace WitsmlExplorer.Api.HttpHandlers
         public static async Task<IResult> GetFluidsReports(HttpContext httpContext, string wellUid, string wellboreUid, IFluidsReportService fluidsReportService, IEtpFluidsReportService etpFluidsReportService, IProtocolCoordinator protocolCoordinator, CancellationToken cancellationToken)
         {
             EssentialHeaders eh = new(httpContext?.Request);
-            var protocol = (eh.WitsmlProtocol == WitsmlProtocol.Etp && !string.IsNullOrWhiteSpace(wellUid) && !string.IsNullOrWhiteSpace(wellboreUid)) ? WitsmlProtocol.Etp : WitsmlProtocol.Soap;
+            var protocol = (eh.WitsmlProtocol != WitsmlProtocol.Soap && !string.IsNullOrWhiteSpace(wellUid) && !string.IsNullOrWhiteSpace(wellboreUid)) ? eh.WitsmlProtocol : WitsmlProtocol.Soap;
             Task<ICollection<FluidsReport>> SoapCall() => fluidsReportService.GetFluidsReports(wellUid, wellboreUid);
             Task<ICollection<FluidsReport>> EtpCall() => etpFluidsReportService.GetFluidsReports(wellUid, wellboreUid, cancellationToken);
             return await protocolCoordinator.ExecuteOkAsync(httpContext, protocol, SoapCall, EtpCall);
@@ -27,7 +27,7 @@ namespace WitsmlExplorer.Api.HttpHandlers
         public static async Task<IResult> GetFluidsReport(HttpContext httpContext, string wellUid, string wellboreUid, string fluidsReportUid, IFluidsReportService fluidsReportService, IEtpFluidsReportService etpFluidsReportService, IProtocolCoordinator protocolCoordinator, CancellationToken cancellationToken)
         {
             EssentialHeaders eh = new(httpContext?.Request);
-            var protocol = (eh.WitsmlProtocol == WitsmlProtocol.Etp && !string.IsNullOrWhiteSpace(wellUid) && !string.IsNullOrWhiteSpace(wellboreUid)) ? WitsmlProtocol.Etp : WitsmlProtocol.Soap;
+            var protocol = (eh.WitsmlProtocol != WitsmlProtocol.Soap && !string.IsNullOrWhiteSpace(wellUid) && !string.IsNullOrWhiteSpace(wellboreUid)) ? eh.WitsmlProtocol : WitsmlProtocol.Soap;
             Task<FluidsReport> SoapCall() => fluidsReportService.GetFluidsReport(wellUid, wellboreUid, fluidsReportUid);
             Task<FluidsReport> EtpCall() => etpFluidsReportService.GetFluidsReport(wellUid, wellboreUid, fluidsReportUid, cancellationToken);
             return await protocolCoordinator.ExecuteOkAsync(httpContext, protocol, SoapCall, EtpCall);
@@ -37,7 +37,7 @@ namespace WitsmlExplorer.Api.HttpHandlers
         public static async Task<IResult> GetFluids(HttpContext httpContext, string wellUid, string wellboreUid, string fluidsReportUid, IFluidsReportService fluidsReportService, IEtpFluidsReportService etpFluidsReportService, IProtocolCoordinator protocolCoordinator, CancellationToken cancellationToken)
         {
             EssentialHeaders eh = new(httpContext?.Request);
-            var protocol = (eh.WitsmlProtocol == WitsmlProtocol.Etp && !string.IsNullOrWhiteSpace(wellUid) && !string.IsNullOrWhiteSpace(wellboreUid)) ? WitsmlProtocol.Etp : WitsmlProtocol.Soap;
+            var protocol = (eh.WitsmlProtocol != WitsmlProtocol.Soap && !string.IsNullOrWhiteSpace(wellUid) && !string.IsNullOrWhiteSpace(wellboreUid)) ? eh.WitsmlProtocol : WitsmlProtocol.Soap;
             Task<List<Fluid>> SoapCall() => fluidsReportService.GetFluids(wellUid, wellboreUid, fluidsReportUid);
             Task<List<Fluid>> EtpCall() => etpFluidsReportService.GetFluids(wellUid, wellboreUid, fluidsReportUid, cancellationToken);
             return await protocolCoordinator.ExecuteOkAsync(httpContext, protocol, SoapCall, EtpCall);

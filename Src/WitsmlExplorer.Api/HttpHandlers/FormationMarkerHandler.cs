@@ -17,7 +17,7 @@ namespace WitsmlExplorer.Api.HttpHandlers
         public static async Task<IResult> GetFormationMarkers(HttpContext httpContext, string wellUid, string wellboreUid, IFormationMarkerService formationMarkerService, IEtpFormationMarkerService etpFormationMarkerService, IProtocolCoordinator protocolCoordinator, CancellationToken cancellationToken)
         {
             EssentialHeaders eh = new(httpContext?.Request);
-            var protocol = (eh.WitsmlProtocol == WitsmlProtocol.Etp && !string.IsNullOrWhiteSpace(wellUid) && !string.IsNullOrWhiteSpace(wellboreUid)) ? WitsmlProtocol.Etp : WitsmlProtocol.Soap;
+            var protocol = (eh.WitsmlProtocol != WitsmlProtocol.Soap && !string.IsNullOrWhiteSpace(wellUid) && !string.IsNullOrWhiteSpace(wellboreUid)) ? eh.WitsmlProtocol : WitsmlProtocol.Soap;
             Task<ICollection<FormationMarker>> SoapCall() => formationMarkerService.GetFormationMarkers(wellUid, wellboreUid);
             Task<ICollection<FormationMarker>> EtpCall() => etpFormationMarkerService.GetFormationMarkers(wellUid, wellboreUid, cancellationToken);
             return await protocolCoordinator.ExecuteOkAsync(httpContext, protocol, SoapCall, EtpCall);
@@ -27,7 +27,7 @@ namespace WitsmlExplorer.Api.HttpHandlers
         public static async Task<IResult> GetFormationMarker(HttpContext httpContext, string wellUid, string wellboreUid, string formationMarkerUid, IFormationMarkerService formationMarkerService, IEtpFormationMarkerService etpFormationMarkerService, IProtocolCoordinator protocolCoordinator, CancellationToken cancellationToken)
         {
             EssentialHeaders eh = new(httpContext?.Request);
-            var protocol = (eh.WitsmlProtocol == WitsmlProtocol.Etp && !string.IsNullOrWhiteSpace(wellUid) && !string.IsNullOrWhiteSpace(wellboreUid)) ? WitsmlProtocol.Etp : WitsmlProtocol.Soap;
+            var protocol = (eh.WitsmlProtocol != WitsmlProtocol.Soap && !string.IsNullOrWhiteSpace(wellUid) && !string.IsNullOrWhiteSpace(wellboreUid)) ? eh.WitsmlProtocol : WitsmlProtocol.Soap;
             Task<FormationMarker> SoapCall() => formationMarkerService.GetFormationMarker(wellUid, wellboreUid, formationMarkerUid);
             Task<FormationMarker> EtpCall() => etpFormationMarkerService.GetFormationMarker(wellUid, wellboreUid, formationMarkerUid, cancellationToken);
             return await protocolCoordinator.ExecuteOkAsync(httpContext, protocol, SoapCall, EtpCall);

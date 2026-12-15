@@ -34,7 +34,7 @@ namespace WitsmlExplorer.Api.HttpHandlers
         public static async Task<IResult> GetCapObjects(HttpContext httpContext, ICapService capService, IEtpCapService etpCapService, IProtocolCoordinator protocolCoordinator, CancellationToken cancellationToken)
         {
             EssentialHeaders eh = new(httpContext?.Request);
-            var protocol = eh.WitsmlProtocol == WitsmlProtocol.Auto ? WitsmlProtocol.Soap : eh.WitsmlProtocol;
+            var protocol = eh.WitsmlProtocol;
             Task<IList<string>> SoapCall() => capService.GetCapObjects();
             Task<IList<string>> EtpCall() => etpCapService.GetCapObjects(cancellationToken);
             return await protocolCoordinator.ExecuteOkAsync(httpContext, protocol, SoapCall, EtpCall);

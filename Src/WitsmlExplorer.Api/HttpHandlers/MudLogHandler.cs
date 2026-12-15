@@ -16,7 +16,7 @@ namespace WitsmlExplorer.Api.HttpHandlers
         public static async Task<IResult> GetMudLogs(HttpContext httpContext, string wellUid, string wellboreUid, IMudLogService mudLogService, IEtpMudLogService etpMudLogService, IProtocolCoordinator protocolCoordinator, CancellationToken cancellationToken)
         {
             EssentialHeaders eh = new(httpContext?.Request);
-            var protocol = (eh.WitsmlProtocol == WitsmlProtocol.Etp && !string.IsNullOrWhiteSpace(wellUid) && !string.IsNullOrWhiteSpace(wellboreUid)) ? WitsmlProtocol.Etp : WitsmlProtocol.Soap;
+            var protocol = (eh.WitsmlProtocol != WitsmlProtocol.Soap && !string.IsNullOrWhiteSpace(wellUid) && !string.IsNullOrWhiteSpace(wellboreUid)) ? eh.WitsmlProtocol : WitsmlProtocol.Soap;
             Task<ICollection<MudLog>> SoapCall() => mudLogService.GetMudLogs(wellUid, wellboreUid);
             Task<ICollection<MudLog>> EtpCall() => etpMudLogService.GetMudLogs(wellUid, wellboreUid, cancellationToken);
             return await protocolCoordinator.ExecuteOkAsync(httpContext, protocol, SoapCall, EtpCall);
@@ -26,7 +26,7 @@ namespace WitsmlExplorer.Api.HttpHandlers
         public static async Task<IResult> GetMudLog(HttpContext httpContext, string wellUid, string wellboreUid, string mudlogUid, IMudLogService mudLogService, IEtpMudLogService etpMudLogService, IProtocolCoordinator protocolCoordinator, CancellationToken cancellationToken)
         {
             EssentialHeaders eh = new(httpContext?.Request);
-            var protocol = (eh.WitsmlProtocol == WitsmlProtocol.Etp && !string.IsNullOrWhiteSpace(wellUid) && !string.IsNullOrWhiteSpace(wellboreUid)) ? WitsmlProtocol.Etp : WitsmlProtocol.Soap;
+            var protocol = (eh.WitsmlProtocol != WitsmlProtocol.Soap && !string.IsNullOrWhiteSpace(wellUid) && !string.IsNullOrWhiteSpace(wellboreUid)) ? eh.WitsmlProtocol : WitsmlProtocol.Soap;
             Task<MudLog> SoapCall() => mudLogService.GetMudLog(wellUid, wellboreUid, mudlogUid);
             Task<MudLog> EtpCall() => etpMudLogService.GetMudLog(wellUid, wellboreUid, mudlogUid, cancellationToken);
             return await protocolCoordinator.ExecuteOkAsync(httpContext, protocol, SoapCall, EtpCall);

@@ -9,6 +9,7 @@ using Witsml.Data;
 
 using WitsmlExplorer.Api.Configuration;
 using WitsmlExplorer.Api.HttpHandlers;
+using WitsmlExplorer.Api.Middleware;
 
 namespace WitsmlExplorer.Api.Services
 {
@@ -70,6 +71,7 @@ namespace WitsmlExplorer.Api.Services
         {
             if (_witsmlClient == null)
             {
+                EnsureSoapEndpointConfigured(_httpHeaders.TargetServer, ServerType.Target);
                 _targetCreds = _credentialsService.GetSoapCredentials(_httpHeaders, _httpHeaders.TargetServer, _httpHeaders.TargetUsername);
                 _witsmlClient = (_targetCreds != null && !_targetCreds.IsNullOrEmpty())
                     ? new WitsmlClient(options =>
@@ -90,6 +92,7 @@ namespace WitsmlExplorer.Api.Services
         {
             if (_witsmlSourceClient == null)
             {
+                EnsureSoapEndpointConfigured(_httpHeaders.SourceServer, ServerType.Source);
                 _sourceCreds = _credentialsService.GetSoapCredentials(_httpHeaders, _httpHeaders.SourceServer, _httpHeaders.SourceUsername);
                 _witsmlSourceClient = (_sourceCreds != null && !_sourceCreds.IsNullOrEmpty())
                     ? new WitsmlClient(options =>
@@ -104,6 +107,18 @@ namespace WitsmlExplorer.Api.Services
                     : null;
             }
             return _witsmlSourceClient;
+        }
+
+        private static void EnsureSoapEndpointConfigured(string serverUrl, ServerType serverType)
+        {
+            if (!Uri.TryCreate(serverUrl, UriKind.Absolute, out Uri uri)
+                || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+            {
+                throw new WitsmlClientProviderException(
+                    $"No SOAP endpoint is configured for the {serverType.ToString().ToLowerInvariant()} server.",
+                    (int)System.Net.HttpStatusCode.BadRequest,
+                    serverType);
+            }
         }
     }
 

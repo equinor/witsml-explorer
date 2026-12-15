@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Security.Cryptography;
+using System.Text;
 
 using Energistics.Datatypes.ChannelData;
 
@@ -11,15 +13,34 @@ namespace WitsmlExplorer.Api.Services.ETP
     {
         private const string DefaultStreamId = "default-stream";
         private readonly object _syncRoot = new();
-        private readonly Dictionary<string, EtpLogStreamStateSnapshot> _statesByStreamId = new();
+        private readonly Dictionary<EtpLogStreamKey, EtpLogStreamStateSnapshot> _statesByStreamId = new();
+
+        private static EtpLogStreamKey CreateKey(SessionKey sessionKey, string streamId)
+        {
+            return new EtpLogStreamKey(sessionKey, NormalizeStreamId(streamId));
+        }
 
         private static string NormalizeStreamId(string streamId)
         {
             return string.IsNullOrWhiteSpace(streamId) ? DefaultStreamId : streamId;
         }
 
+        public static string CreateScopedStreamId(SessionKey sessionKey, string streamId)
+        {
+            string value = string.Join(
+                "\0",
+                sessionKey.UserId,
+                sessionKey.Username,
+                sessionKey.ServerUri?.AbsoluteUri,
+                NormalizeStreamId(streamId));
+            byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes(value));
+            return Convert.ToHexString(hash);
+        }
+
         public void Set(
+            SessionKey sessionKey,
             string streamId,
+            string scopedStreamId,
             Dictionary<long, ChannelMetadataRecord> channelRecordsById,
             Dictionary<long, string> channelMnemonicById,
             string indexCurveMnemonic,
@@ -28,7 +49,7 @@ namespace WitsmlExplorer.Api.Services.ETP
             bool isTimeBased,
             IEtpClient client)
         {
-            var key = NormalizeStreamId(streamId);
+            var key = CreateKey(sessionKey, streamId);
             lock (_syncRoot)
             {
                 _statesByStreamId[key] = new EtpLogStreamStateSnapshot(
@@ -38,13 +59,14 @@ namespace WitsmlExplorer.Api.Services.ETP
                     indexUom,
                     direction,
                     isTimeBased,
+                    scopedStreamId,
                     client);
             }
         }
 
-        public EtpLogStreamStateSnapshot GetSnapshot(string streamId)
+        public EtpLogStreamStateSnapshot GetSnapshot(SessionKey sessionKey, string streamId)
         {
-            var key = NormalizeStreamId(streamId);
+            var key = CreateKey(sessionKey, streamId);
             lock (_syncRoot)
             {
                 return _statesByStreamId.TryGetValue(key, out var snapshot)
@@ -56,19 +78,46 @@ namespace WitsmlExplorer.Api.Services.ETP
                         null,
                         null,
                         false,
+                        null,
                         null);
             }
         }
 
-        public void Clear(string streamId)
+        public void Clear(SessionKey sessionKey, string streamId)
         {
-            var key = NormalizeStreamId(streamId);
+            var key = CreateKey(sessionKey, streamId);
             lock (_syncRoot)
             {
                 _statesByStreamId.Remove(key);
             }
         }
+
+        public IList<EtpLogStreamStateSnapshot> RemoveByUserId(string userId)
+        {
+            lock (_syncRoot)
+            {
+                var matchingKeys = new List<EtpLogStreamKey>();
+                var matchingStates = new List<EtpLogStreamStateSnapshot>();
+                foreach (var entry in _statesByStreamId)
+                {
+                    if (string.Equals(entry.Key.SessionKey.UserId, userId, StringComparison.Ordinal))
+                    {
+                        matchingKeys.Add(entry.Key);
+                        matchingStates.Add(entry.Value);
+                    }
+                }
+
+                foreach (var key in matchingKeys)
+                {
+                    _statesByStreamId.Remove(key);
+                }
+
+                return matchingStates;
+            }
+        }
     }
+
+    internal readonly record struct EtpLogStreamKey(SessionKey SessionKey, string StreamId);
 
     internal sealed class EtpLogStreamStateSnapshot
     {
@@ -79,6 +128,7 @@ namespace WitsmlExplorer.Api.Services.ETP
             string indexUom,
             string direction,
             bool isTimeBased,
+            string scopedStreamId,
             IEtpClient client)
         {
             ChannelRecordsById = channelRecordsById;
@@ -87,6 +137,7 @@ namespace WitsmlExplorer.Api.Services.ETP
             IndexUom = indexUom;
             Direction = direction;
             IsTimeBased = isTimeBased;
+            ScopedStreamId = scopedStreamId;
             Client = client;
         }
 
@@ -96,6 +147,7 @@ namespace WitsmlExplorer.Api.Services.ETP
         public string IndexUom { get; }
         public string Direction { get; }
         public bool IsTimeBased { get; }
+        public string ScopedStreamId { get; }
         public IEtpClient Client { get; }
     }
 }

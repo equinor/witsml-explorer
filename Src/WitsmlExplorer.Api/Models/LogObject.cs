@@ -47,7 +47,7 @@ namespace WitsmlExplorer.Api.Models
                 ServiceCompany = witsmlLog.ServiceCompany,
                 RunNumber = witsmlLog.RunNumber,
                 Direction = ConvertDirection(witsmlLog),
-                Mnemonics = witsmlLog.LogCurveInfo?.Count,
+                Mnemonics = witsmlLog.LogCurveInfoCount ?? witsmlLog.LogCurveInfo?.Count,
                 CommonData = witsmlLog.CommonData == null ? null : new CommonData
                 {
                     DTimCreation = witsmlLog.CommonData.DTimCreation,

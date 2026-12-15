@@ -140,7 +140,8 @@ class AuthorizationService {
   public async verifyCredentials(
     credentials: BasicServerCredentials,
     keep: boolean,
-    abortSignal?: AbortSignal
+    abortSignal?: AbortSignal,
+    etpUrl?: string
   ): Promise<any> {
     if (keep) {
       setLocalStorageItem<string>(
@@ -156,7 +157,8 @@ class AuthorizationService {
       `/api/credentials/authorize?keep=` + keep,
       abortSignal,
       credentials,
-      this._witsmlProtocol
+      this._witsmlProtocol,
+      etpUrl
     );
     if (!response.ok) {
       const { message }: ErrorDetails = await response.json();
