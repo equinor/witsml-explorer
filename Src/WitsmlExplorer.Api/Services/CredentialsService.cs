@@ -152,18 +152,12 @@ namespace WitsmlExplorer.Api.Services
                 cacheId = httpContext.CreateWitsmlExplorerCookie(_isDesktopApp);
             }
 
-            bool etpEndpointConfigured =
-                await IsEtpEndpointConfigured(soapCredentials.Host);
             if (eh.WitsmlProtocol == WitsmlProtocol.Etp)
             {
-                if (!etpEndpointConfigured)
-                {
-                    throw new EtpEndpointNotConfiguredException(
-                        $"No ETP endpoint is configured for server '{soapCredentials.Host}'.");
-                }
-
-                ServerCredentials etpCredentials =
-                    await GetEtpCredentialsFromSoapCredentials(soapCredentials);
+                Uri testEtpEndpoint = ParseTestEtpEndpoint(eh.EtpUrl);
+                ServerCredentials etpCredentials = testEtpEndpoint != null
+                    ? CreateEtpCredentials(soapCredentials, testEtpEndpoint)
+                    : await GetEtpCredentialsFromSoapCredentials(soapCredentials);
                 if (etpCredentials == null)
                 {
                     throw new EtpEndpointNotConfiguredException(
@@ -173,7 +167,7 @@ namespace WitsmlExplorer.Api.Services
                 await VerifyEtpCredentials(etpCredentials);
             }
             else if (eh.WitsmlProtocol == WitsmlProtocol.Auto &&
-                     etpEndpointConfigured)
+                     await IsEtpEndpointConfigured(soapCredentials.Host))
             {
                 try
                 {
@@ -205,6 +199,37 @@ namespace WitsmlExplorer.Api.Services
             double ttl = keep ? 24.0 : 1.0; // hours
             CacheCredentials(cacheId, soapCredentials, ttl);
             return true;
+        }
+
+        private static Uri ParseTestEtpEndpoint(string endpoint)
+        {
+            if (string.IsNullOrWhiteSpace(endpoint))
+            {
+                return null;
+            }
+
+            if (Uri.TryCreate(endpoint, UriKind.Absolute, out Uri uri) &&
+                uri.Scheme == Uri.UriSchemeWss &&
+                !string.IsNullOrWhiteSpace(uri.Host))
+            {
+                return uri;
+            }
+
+            throw new EtpEndpointNotConfiguredException(
+                "The ETP endpoint must be an absolute wss:// URL.");
+        }
+
+        private static ServerCredentials CreateEtpCredentials(
+            ServerCredentials soapCredentials,
+            Uri etpEndpoint)
+        {
+            return new ServerCredentials
+            {
+                Host = etpEndpoint,
+                UserId = soapCredentials.UserId,
+                Password = soapCredentials.Password,
+                CredentialId = soapCredentials.CredentialId
+            };
         }
 
         private async Task<bool> UserHasRoleForHost(string[] roles,

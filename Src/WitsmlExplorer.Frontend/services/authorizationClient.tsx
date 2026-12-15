@@ -9,14 +9,16 @@ import {
 export class AuthorizationClient {
   private static async getHeaders(
     credentials: BasicServerCredentials,
-    witsmlProtocol: WitsmlProtocol
+    witsmlProtocol: WitsmlProtocol,
+    etpUrl?: string
   ): Promise<HeadersInit> {
     const authorizationHeader = await ApiClient.getAuthorizationHeader();
     return {
       "Content-Type": "application/json",
       ...(authorizationHeader ? { Authorization: authorizationHeader } : {}),
       "WitsmlAuth": this.getServerHeader(credentials),
-      "WitsmlProtocol": witsmlProtocol
+      "WitsmlProtocol": witsmlProtocol,
+      ...(etpUrl ? { WitsmlEtpUrl: etpUrl } : {})
     };
   }
 
@@ -39,13 +41,15 @@ export class AuthorizationClient {
     pathName: string,
     abortSignal: AbortSignal | null = null,
     targetCredentials: BasicServerCredentials,
-    witsmlProtocol: WitsmlProtocol
+    witsmlProtocol: WitsmlProtocol,
+    etpUrl?: string
   ): Promise<Response> {
     const requestInit: RequestInit = {
       signal: abortSignal,
       headers: await AuthorizationClient.getHeaders(
         targetCredentials,
-        witsmlProtocol
+        witsmlProtocol,
+        etpUrl
       ),
       credentials: "include"
     };

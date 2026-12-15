@@ -11,6 +11,7 @@ namespace WitsmlExplorer.Api.HttpHandlers
 
         public string Authorization { get; }
         public string WitsmlAuth { get; }
+        public string EtpUrl { get; }
         public string TargetServer { get; }
         public string SourceServer { get; }
         public string TargetUsername { get; }
@@ -25,6 +26,7 @@ namespace WitsmlExplorer.Api.HttpHandlers
     {
         public static readonly string CookieName = "witsmlexplorer";
         public static readonly string WitsmlAuthHeader = "WitsmlAuth";
+        public static readonly string WitsmlEtpUrlHeader = "WitsmlEtpUrl";
         public static readonly string WitsmlTargetServer = "WitsmlTargetServer";
         public static readonly string WitsmlSourceServer = "WitsmlSourceServer";
         public static readonly string WitsmlTargetUsername = "WitsmlTargetUsername";
@@ -36,6 +38,7 @@ namespace WitsmlExplorer.Api.HttpHandlers
 
             Authorization = httpRequest?.Headers["Authorization"];
             WitsmlAuth = httpRequest?.Headers[WitsmlAuthHeader];
+            EtpUrl = httpRequest?.Headers[WitsmlEtpUrlHeader];
             TargetServer = httpRequest?.Headers[WitsmlTargetServer];
             SourceServer = httpRequest?.Headers[WitsmlSourceServer];
             TargetUsername = httpRequest?.Headers[WitsmlTargetUsername];
@@ -48,6 +51,7 @@ namespace WitsmlExplorer.Api.HttpHandlers
         }
         public string Authorization { get; init; }
         public string WitsmlAuth { get; init; }
+        public string EtpUrl { get; init; }
         public string TargetServer { get; init; }
         public string SourceServer { get; init; }
         public string TargetUsername { get; init; }
@@ -67,4 +71,3 @@ namespace WitsmlExplorer.Api.HttpHandlers
         }
     }
 }
-

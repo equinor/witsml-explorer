@@ -25,6 +25,7 @@ export interface UserCredentialsModalProps {
   onConnectionVerified?: (username?: string) => void;
   onCancel?: () => void;
   confirmText?: string;
+  etpUrl?: string;
 }
 
 const UserCredentialsModal = (
@@ -82,7 +83,12 @@ const UserCredentialsModal = (
       password
     };
     try {
-      await AuthorizationService.verifyCredentials(credentials, keepLoggedIn);
+      await AuthorizationService.verifyCredentials(
+        credentials,
+        keepLoggedIn,
+        undefined,
+        props.etpUrl
+      );
       props.onConnectionVerified(username);
     } catch (error) {
       setErrorMessage(error.message);
