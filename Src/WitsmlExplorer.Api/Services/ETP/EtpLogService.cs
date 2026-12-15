@@ -9,6 +9,7 @@ using Energistics.Datatypes.ChannelData;
 using Energistics.Protocol.ChannelStreaming;
 
 using Microsoft.AspNetCore.Mvc.Filters;
+using Microsoft.Extensions.Logging;
 
 using Witsml;
 using Witsml.Data;
@@ -27,17 +28,20 @@ namespace WitsmlExplorer.Api.Services.ETP
         Task<bool> StartStream(string streamId, string wellUid, string wellboreUid, string logUid, List<string> mnemonics, string start, CancellationToken? cancellationToken);
         Task<LogData> ReadStreamedData(string streamId, CancellationToken? cancellationToken);
         Task<bool> StopStream(string streamId, CancellationToken? cancellationToken);
+        Task ClearStreamsForUser(string userId, CancellationToken cancellationToken);
     }
 
     public class EtpLogService : EtpService, IEtpLogService
     {
         const int MaxRows = 10_000;
         private readonly IChannelMetadataMemoryCache _channelMetadataMemoryCache;
+        private readonly ILogger<EtpLogService> _logger;
         private static readonly EtpLogStreamState _streamState = new();
 
-        public EtpLogService(IEtpClientProvider etpClientProvider, IChannelMetadataMemoryCache channelMetadataMemoryCache) : base(etpClientProvider)
+        public EtpLogService(IEtpClientProvider etpClientProvider, IChannelMetadataMemoryCache channelMetadataMemoryCache, ILogger<EtpLogService> logger) : base(etpClientProvider)
         {
             _channelMetadataMemoryCache = channelMetadataMemoryCache;
+            _logger = logger;
         }
 
         public async Task<LogObject> GetLog(string wellUid, string wellboreUid, string logUid, CancellationToken? cancellationToken)
@@ -81,7 +85,8 @@ namespace WitsmlExplorer.Api.Services.ETP
         {
             if (stream)
             {
-                var streamState = _streamState.GetSnapshot(streamId);
+                var context = await GetEtpClientContext(cancellationToken);
+                var streamState = _streamState.GetSnapshot(context.SessionKey, streamId);
                 var isStreamingStarted = streamState.ChannelMnemonicById.Count > 0 &&
                                          !string.IsNullOrWhiteSpace(streamState.IndexCurveMnemonic);
 
@@ -370,7 +375,8 @@ namespace WitsmlExplorer.Api.Services.ETP
         public async Task<bool> StartStream(string streamId, string wellUid, string wellboreUid, string logUid, List<string> mnemonics, string start, CancellationToken? cancellationToken)
         {
             var ct = cancellationToken ?? CancellationToken.None;
-            var client = await GetEtpClient(ct);
+            var context = await GetEtpClientContext(ct);
+            var client = context.Client;
 
             var emls = new List<string>(mnemonics.Count);
             for (int i = 0; i < mnemonics.Count; i++)
@@ -493,10 +499,13 @@ namespace WitsmlExplorer.Api.Services.ETP
 
             if (streamId != "")
             {
-                await client.StartStreamAsync(streamId, channelIds, streamStartIndex, ct);
+                var scopedStreamId = EtpLogStreamState.CreateScopedStreamId(context.SessionKey, streamId);
+                await client.StartStreamAsync(scopedStreamId, channelIds, streamStartIndex, ct);
 
                 _streamState.Set(
+                    context.SessionKey,
                     streamId,
+                    scopedStreamId,
                     channelRecords,
                     channelMnemonicById,
                     indexCurveMnemonic,
@@ -513,7 +522,8 @@ namespace WitsmlExplorer.Api.Services.ETP
         public async Task<bool> StopStream(string streamId, CancellationToken? cancellationToken)
         {
             var ct = cancellationToken ?? CancellationToken.None;
-            var streamState = _streamState.GetSnapshot(streamId);
+            var context = await GetEtpClientContext(ct);
+            var streamState = _streamState.GetSnapshot(context.SessionKey, streamId);
             var client = streamState.Client;
             if (client == null)
             {
@@ -522,21 +532,22 @@ namespace WitsmlExplorer.Api.Services.ETP
 
             try
             {
-                await client.StopStreamAsync(streamId, ct);
+                await client.StopStreamAsync(streamState.ScopedStreamId, ct);
                 return true;
             }
             finally
             {
-                _streamState.Clear(streamId);
+                _streamState.Clear(context.SessionKey, streamId);
             }
         }
 
         public async Task<LogData> ReadStreamedData(string streamId, CancellationToken? cancellationToken)
         {
             var ct = cancellationToken ?? CancellationToken.None;
-            var streamState = _streamState.GetSnapshot(streamId);
+            var context = await GetEtpClientContext(ct);
+            var streamState = _streamState.GetSnapshot(context.SessionKey, streamId);
             var client = streamState.Client ?? throw new InvalidOperationException("StartStream must be called before ReadStreamedData.");
-            var channelData = await client.ReadStreamedDataAsync(streamId, ct);
+            var channelData = await client.ReadStreamedDataAsync(streamState.ScopedStreamId, ct);
 
             var channelMnemonicById = streamState.ChannelMnemonicById;
             var channelRecordsById = streamState.ChannelRecordsById;
@@ -645,6 +656,24 @@ namespace WitsmlExplorer.Api.Services.ETP
                 CurveSpecifications = curveSpecifications,
                 Data = dataRows
             };
+        }
+
+        public async Task ClearStreamsForUser(string userId, CancellationToken cancellationToken)
+        {
+            foreach (var streamState in _streamState.RemoveByUserId(userId))
+            {
+                try
+                {
+                    await streamState.Client.StopStreamAsync(
+                        streamState.ScopedStreamId,
+                        cancellationToken);
+                }
+                catch (Exception exception)
+                {
+                    _logger.LogWarning(exception,
+                        "Failed to stop an ETP stream while clearing streams for a logged-out user.");
+                }
+            }
         }
 
         private static List<CurveSpecification> BuildCurveSpecifications(

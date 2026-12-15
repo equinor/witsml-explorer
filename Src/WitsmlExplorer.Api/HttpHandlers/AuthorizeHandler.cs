@@ -2,6 +2,7 @@ using System;
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 
 using Microsoft.AspNetCore.Http;
@@ -16,6 +17,7 @@ using WitsmlExplorer.Api.Configuration;
 using WitsmlExplorer.Api.Middleware;
 using WitsmlExplorer.Api.Models;
 using WitsmlExplorer.Api.Services;
+using WitsmlExplorer.Api.Services.ETP;
 
 namespace WitsmlExplorer.Api.HttpHandlers
 {
@@ -32,7 +34,7 @@ namespace WitsmlExplorer.Api.HttpHandlers
             return TypedResults.Unauthorized();
         }
 
-        public static IResult Deauthorize(IConfiguration configuration, HttpContext httpContext, [FromServices] ICredentialsService credentialsService)
+        public static async Task<IResult> Deauthorize(IConfiguration configuration, HttpContext httpContext, [FromServices] ICredentialsService credentialsService, [FromServices] IEtpLogService etpLogService, CancellationToken cancellationToken)
         {
             bool useOAuth2 = StringHelpers.ToBoolean(configuration[ConfigConstants.OAuth2Enabled]);
             EssentialHeaders eh = new(httpContext?.Request);
@@ -42,6 +44,7 @@ namespace WitsmlExplorer.Api.HttpHandlers
             }
             string cacheId = credentialsService.GetCacheId(eh);
             credentialsService.RemoveCachedCredentials(cacheId);
+            await etpLogService.ClearStreamsForUser(cacheId, cancellationToken);
 
             return TypedResults.Ok();
         }
