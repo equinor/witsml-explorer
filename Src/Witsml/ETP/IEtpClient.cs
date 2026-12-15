@@ -5,8 +5,9 @@ using System.Threading.Tasks;
 
 using Energistics.Datatypes.ChannelData;
 using Energistics.Datatypes.Object;
-using Witsml.Data;
 using Energistics.Protocol.ChannelStreaming;
+
+using Witsml.Data;
 
 namespace Witsml.ETP;
 
@@ -27,6 +28,7 @@ public interface IEtpClient : IAsyncDisposable
 
     // Protocol 4 (Store)
     Task<DataObject> GetObjectAsync(string uri, CancellationToken cancellationToken);
+    Task<WitsmlLog> GetLogHeaderAsync(string uri, CancellationToken cancellationToken);
     Task<IWitsmlObjectList> GetObjectAsWitsmlAsync(string uri, CancellationToken cancellationToken);
     Task<T> GetObjectAsWitsmlAsync<T>(string uri, CancellationToken cancellationToken) where T : IWitsmlQueryType, new();
     Task PutObjectAsync(DataObject dataObject, CancellationToken cancellationToken);

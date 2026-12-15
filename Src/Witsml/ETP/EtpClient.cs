@@ -193,6 +193,9 @@ public class EtpClient : EtpWebSocketTransport, IEtpClient, ICoreProtocolHandler
     public Task<DataObject> GetObjectAsync(string uri, CancellationToken cancellationToken) =>
         _storeProtocolHandler.GetObjectAsync(uri, cancellationToken);
 
+    public Task<WitsmlLog> GetLogHeaderAsync(string uri, CancellationToken cancellationToken) =>
+        _storeProtocolHandler.GetLogHeaderAsync(uri, cancellationToken);
+
     public Task<IWitsmlObjectList> GetObjectAsWitsmlAsync(string uri, CancellationToken cancellationToken) =>
         _storeProtocolHandler.GetObjectAsWitsmlAsync(uri, cancellationToken);
 

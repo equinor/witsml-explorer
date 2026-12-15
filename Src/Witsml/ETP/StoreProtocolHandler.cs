@@ -8,6 +8,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Xml;
 
 using Avro.IO;
 using Avro.Specific;
@@ -80,6 +81,28 @@ internal sealed class StoreProtocolHandler
         {
             _pendingGetObjectByRequestId.TryRemove(requestMessageId, out _);
         }
+    }
+
+    public async Task<WitsmlLog> GetLogHeaderAsync(string uri, CancellationToken cancellationToken)
+    {
+        var dataObject = await GetObjectAsync(uri, cancellationToken);
+        if (dataObject?.data == null || dataObject.data.Length == 0)
+        {
+            throw new InvalidOperationException("Store.GetObject returned an empty payload.");
+        }
+
+        using var payloadStream = new MemoryStream(dataObject.data, writable: false);
+        using var decodedStream = CreateDecodedPayloadStream(payloadStream, dataObject.contentEncoding);
+        using var reader = XmlReader.Create(decodedStream, new XmlReaderSettings
+        {
+            DtdProcessing = DtdProcessing.Prohibit,
+            IgnoreComments = true,
+            IgnoreWhitespace = true,
+            XmlResolver = null
+        });
+
+        var log = ReadLogHeader(reader);
+        return log ?? throw new InvalidOperationException($"Store.GetObject did not return a log header for '{uri}'.");
     }
 
     public async Task<T> GetObjectAsWitsmlAsync<T>(string uri, CancellationToken cancellationToken) where T : IWitsmlQueryType, new()
@@ -286,6 +309,180 @@ internal sealed class StoreProtocolHandler
         using var outputStream = new MemoryStream();
         gzipStream.CopyTo(outputStream);
         return outputStream.ToArray();
+    }
+
+    private static Stream CreateDecodedPayloadStream(Stream payload, string contentEncoding)
+    {
+        if (string.IsNullOrWhiteSpace(contentEncoding))
+        {
+            return payload;
+        }
+
+        if (string.Equals(contentEncoding, "gzip", StringComparison.OrdinalIgnoreCase))
+        {
+            return new GZipStream(payload, CompressionMode.Decompress);
+        }
+
+        throw new InvalidOperationException($"Unsupported contentEncoding '{contentEncoding}' for Store.GetObject payload.");
+    }
+
+    private static WitsmlLog ReadLogHeader(XmlReader reader)
+    {
+        while (reader.Read())
+        {
+            if (reader.NodeType != XmlNodeType.Element || reader.LocalName != "log")
+            {
+                continue;
+            }
+
+            using var logReader = reader.ReadSubtree();
+            logReader.Read();
+            var log = new WitsmlLog
+            {
+                Uid = logReader.GetAttribute("uid"),
+                UidWell = logReader.GetAttribute("uidWell"),
+                UidWellbore = logReader.GetAttribute("uidWellbore")
+            };
+            ReadLogHeaderFields(logReader, log);
+            return log;
+        }
+
+        return null;
+    }
+
+    private static void ReadLogHeaderFields(XmlReader reader, WitsmlLog log)
+    {
+        var curveInfoCount = 0;
+        var readNext = true;
+        while (!reader.EOF)
+        {
+            if (readNext && !reader.Read())
+            {
+                break;
+            }
+
+            readNext = true;
+            if (reader.NodeType != XmlNodeType.Element || reader.Depth != 1)
+            {
+                continue;
+            }
+
+            switch (reader.LocalName)
+            {
+                case "nameWell":
+                    log.NameWell = reader.ReadElementContentAsString();
+                    readNext = false;
+                    break;
+                case "nameWellbore":
+                    log.NameWellbore = reader.ReadElementContentAsString();
+                    readNext = false;
+                    break;
+                case "name":
+                    log.Name = reader.ReadElementContentAsString();
+                    readNext = false;
+                    break;
+                case "objectGrowing":
+                    log.ObjectGrowing = reader.ReadElementContentAsString();
+                    readNext = false;
+                    break;
+                case "serviceCompany":
+                    log.ServiceCompany = reader.ReadElementContentAsString();
+                    readNext = false;
+                    break;
+                case "runNumber":
+                    log.RunNumber = reader.ReadElementContentAsString();
+                    readNext = false;
+                    break;
+                case "indexType":
+                    log.IndexType = reader.ReadElementContentAsString();
+                    readNext = false;
+                    break;
+                case "startIndex":
+                    log.StartIndex = ReadIndex(reader);
+                    readNext = false;
+                    break;
+                case "endIndex":
+                    log.EndIndex = ReadIndex(reader);
+                    readNext = false;
+                    break;
+                case "startDateTimeIndex":
+                    log.StartDateTimeIndex = reader.ReadElementContentAsString();
+                    readNext = false;
+                    break;
+                case "endDateTimeIndex":
+                    log.EndDateTimeIndex = reader.ReadElementContentAsString();
+                    readNext = false;
+                    break;
+                case "direction":
+                    log.Direction = reader.ReadElementContentAsString();
+                    readNext = false;
+                    break;
+                case "indexCurve":
+                    log.IndexCurve = new WitsmlIndexCurve { Value = reader.ReadElementContentAsString() };
+                    readNext = false;
+                    break;
+                case "commonData":
+                    log.CommonData = ReadCommonData(reader);
+                    break;
+                case "logCurveInfo":
+                    curveInfoCount++;
+                    reader.Skip();
+                    readNext = false;
+                    break;
+                default:
+                    reader.Skip();
+                    readNext = false;
+                    break;
+            }
+        }
+
+        log.LogCurveInfoCount = curveInfoCount;
+    }
+
+    private static WitsmlIndex ReadIndex(XmlReader reader)
+    {
+        var uom = reader.GetAttribute("uom");
+        var value = reader.ReadElementContentAsString();
+        return new WitsmlIndex(value) { Uom = uom ?? string.Empty };
+    }
+
+    private static WitsmlCommonData ReadCommonData(XmlReader reader)
+    {
+        using var commonDataReader = reader.ReadSubtree();
+        commonDataReader.Read();
+        var commonData = new WitsmlCommonData();
+        var readNext = true;
+        while (!commonDataReader.EOF)
+        {
+            if (readNext && !commonDataReader.Read())
+            {
+                break;
+            }
+
+            readNext = true;
+            if (commonDataReader.NodeType != XmlNodeType.Element || commonDataReader.Depth != 1)
+            {
+                continue;
+            }
+
+            switch (commonDataReader.LocalName)
+            {
+                case "dTimCreation":
+                    commonData.DTimCreation = commonDataReader.ReadElementContentAsString();
+                    readNext = false;
+                    break;
+                case "dTimLastChange":
+                    commonData.DTimLastChange = commonDataReader.ReadElementContentAsString();
+                    readNext = false;
+                    break;
+                default:
+                    commonDataReader.Skip();
+                    readNext = false;
+                    break;
+            }
+        }
+
+        return commonData;
     }
 
     public void TryHandle(MessageHeader header, BinaryDecoder decoder)

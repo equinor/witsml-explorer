@@ -65,6 +65,9 @@ namespace Witsml.Data
         [XmlElement("logCurveInfo")]
         public List<WitsmlLogCurveInfo> LogCurveInfo { get; set; }
 
+        [XmlIgnore]
+        public int? LogCurveInfoCount { get; set; }
+
         [XmlElement("logData")]
         public WitsmlLogData LogData { get; set; }
 

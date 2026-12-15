@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -34,6 +35,10 @@ namespace WitsmlExplorer.Api.Services.ETP
     public class EtpLogService : EtpService, IEtpLogService
     {
         const int MaxRows = 10_000;
+        private const int MaxConcurrentLogHeaderRequests = 4;
+        private const int MaxLogMetadataCacheEntries = 10_000;
+        private static readonly TimeSpan LogMetadataCacheTimeToLive = TimeSpan.FromSeconds(10);
+        private static readonly ConcurrentDictionary<LogMetadataCacheKey, CachedLogMetadata> LogMetadataCache = new();
         private readonly IChannelMetadataMemoryCache _channelMetadataMemoryCache;
         private readonly ILogger<EtpLogService> _logger;
         private static readonly EtpLogStreamState _streamState = new();
@@ -60,25 +65,76 @@ namespace WitsmlExplorer.Api.Services.ETP
         public async Task<ICollection<LogObject>> GetLogs(string wellUid, string wellboreUid, CancellationToken? cancellationToken)
         {
             var ct = cancellationToken ?? CancellationToken.None;
-            var client = await GetEtpClient(ct);
+            var context = await GetEtpClientContext(ct);
+            var client = context.Client;
             var uri = EtpUriHelper.CreateObjectUri(wellUid, wellboreUid, EntityType.Log);
             var resources = await client.GetResourcesAsync(uri, ct);
-            var logs = new List<LogObject>(resources.Count);
+            var logs = new LogObject[resources.Count];
 
-            foreach (var resource in resources)
-            {
-                var objList = await client.GetObjectAsWitsmlAsync<WitsmlLogs>(resource.uri, ct);
-                var log = objList?.Logs?.FirstOrDefault();
-                if (string.IsNullOrWhiteSpace(log?.IndexType))
+            await Parallel.ForEachAsync(
+                Enumerable.Range(0, resources.Count),
+                new ParallelOptions { CancellationToken = ct, MaxDegreeOfParallelism = MaxConcurrentLogHeaderRequests },
+                async (index, token) =>
                 {
-                    throw new InvalidOperationException($"ETP log '{resource.uri}' did not return log header/index metadata.");
-                }
+                    var resource = resources[index];
+                    if (string.IsNullOrWhiteSpace(resource?.uri))
+                    {
+                        throw new InvalidOperationException("ETP Discovery returned a log resource without a URI.");
+                    }
 
-                logs.Add(LogObject.FromWitsml(log));
-            }
+                    var cacheKey = new LogMetadataCacheKey(context.SessionKey, resource.uri);
+                    if (TryGetCachedLogMetadata(cacheKey, resource.lastChanged, out var cachedLog))
+                    {
+                        logs[index] = cachedLog;
+                        return;
+                    }
+
+                    var logHeader = await client.GetLogHeaderAsync(resource.uri, token);
+                    if (string.IsNullOrWhiteSpace(logHeader?.IndexType))
+                    {
+                        throw new InvalidOperationException($"ETP log '{resource.uri}' did not return log header/index metadata.");
+                    }
+
+                    var log = LogObject.FromWitsml(logHeader);
+                    logs[index] = log;
+                    CacheLogMetadata(cacheKey, resource.lastChanged, log);
+                });
 
             return logs.OrderBy(log => log.Name).ToList();
         }
+
+        private static bool TryGetCachedLogMetadata(LogMetadataCacheKey key, long lastChanged, out LogObject log)
+        {
+            log = null;
+            if (!LogMetadataCache.TryGetValue(key, out var cached) ||
+                cached.LastChanged != lastChanged ||
+                cached.ExpiresAt <= DateTimeOffset.UtcNow)
+            {
+                return false;
+            }
+
+            log = cached.Log;
+            return true;
+        }
+
+        private static void CacheLogMetadata(LogMetadataCacheKey key, long lastChanged, LogObject log)
+        {
+            LogMetadataCache[key] = new CachedLogMetadata(lastChanged, DateTimeOffset.UtcNow + LogMetadataCacheTimeToLive, log);
+            var excessEntries = LogMetadataCache.Count - MaxLogMetadataCacheEntries;
+            if (excessEntries <= 0)
+            {
+                return;
+            }
+
+            foreach (var keyToRemove in LogMetadataCache.Keys.Take(excessEntries))
+            {
+                LogMetadataCache.TryRemove(keyToRemove, out _);
+            }
+        }
+
+        private readonly record struct LogMetadataCacheKey(SessionKey SessionKey, string Uri);
+
+        private sealed record CachedLogMetadata(long LastChanged, DateTimeOffset ExpiresAt, LogObject Log);
 
         public async Task<LogData> ReadLogData(string wellUid, string wellboreUid, string logUid, List<string> mnemonics,
             bool startIndexIsInclusive, string start, string end, bool loadAllData, bool stream, string streamId, CancellationToken? cancellationToken)
