@@ -164,21 +164,35 @@ const indentElementChildren = (
     .filter((child): child is Element => child.nodeType === Node.ELEMENT_NODE)
     .forEach((child) => indentElementChildren(child, depth + 1, preserveSpace));
 
-  const containsOnlyMarkup = childNodes.every(
-    (child) =>
-      child.nodeType === Node.ELEMENT_NODE ||
-      child.nodeType === Node.COMMENT_NODE ||
-      child.nodeType === Node.PROCESSING_INSTRUCTION_NODE
+  const isMarkupNode = (node: ChildNode) =>
+    node.nodeType === Node.ELEMENT_NODE ||
+    node.nodeType === Node.COMMENT_NODE ||
+    node.nodeType === Node.PROCESSING_INSTRUCTION_NODE;
+  const isWhitespaceTextNode = (node: ChildNode) =>
+    node.nodeType === Node.TEXT_NODE &&
+    /^[\t\n\r ]*$/.test(node.nodeValue ?? "");
+  const markupNodes = childNodes.filter(isMarkupNode);
+  const containsOnlyMarkupAndWhitespace = childNodes.every(
+    (child) => isMarkupNode(child) || isWhitespaceTextNode(child)
   );
-  if (preserveSpace || !containsOnlyMarkup || childNodes.length === 0) return;
+  if (
+    preserveSpace ||
+    !containsOnlyMarkupAndWhitespace ||
+    markupNodes.length === 0
+  )
+    return;
 
   const document = element.ownerDocument;
-  childNodes.forEach((child, index) => {
+  childNodes
+    .filter(isWhitespaceTextNode)
+    .forEach((whitespaceNode) => element.removeChild(whitespaceNode));
+
+  markupNodes.forEach((child, index) => {
     element.insertBefore(
       document.createTextNode(`\n${"  ".repeat(depth + 1)}`),
       child
     );
-    if (index === childNodes.length - 1) {
+    if (index === markupNodes.length - 1) {
       element.appendChild(document.createTextNode(`\n${"  ".repeat(depth)}`));
     }
   });
