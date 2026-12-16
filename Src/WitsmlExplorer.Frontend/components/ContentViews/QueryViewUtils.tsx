@@ -1,3 +1,4 @@
+import { XMLValidator } from "fast-xml-parser";
 import { ObjectType } from "models/objectType";
 import { templates } from "templates/templates";
 
@@ -140,19 +141,13 @@ export const getQueryTemplate = (
   }
 };
 
-const XML_PARSER_ERROR_NAMESPACE =
-  "http://www.mozilla.org/newlayout/xml/parsererror.xml";
 const XML_SPACE_NAMESPACE = "http://www.w3.org/XML/1998/namespace";
 
-const getXmlDocument = (xml: string): XMLDocument =>
-  new DOMParser().parseFromString(xml, "application/xml");
-
-const getParserErrorFromDocument = (xmlDoc: XMLDocument): string | null => {
-  const parserError = xmlDoc
-    .getElementsByTagNameNS(XML_PARSER_ERROR_NAMESPACE, "parsererror")
-    .item(0);
-  return parserError?.textContent?.trim() || null;
-};
+// DOMParser is stricter than XMLValidator (e.g. undefined entities), so detect
+// a browser-generated parsererror that was not part of the input XML.
+const hasBrowserParserError = (xml: string, xmlDoc: XMLDocument): boolean =>
+  xmlDoc.getElementsByTagName("parsererror").length > 0 &&
+  !/<([\w.-]+:)?parsererror[\s/>]/.test(xml);
 
 const indentElementChildren = (
   element: Element,
@@ -190,15 +185,19 @@ const indentElementChildren = (
 };
 
 export const formatXml = (xml: string): string => {
-  const xmlDoc = getXmlDocument(xml);
-  if (getParserErrorFromDocument(xmlDoc)) return xml;
+  if (getParserError(xml)) return xml;
 
+  const xmlDoc = new DOMParser().parseFromString(xml, "application/xml");
   const root = xmlDoc.documentElement;
-  if (!root) return xml;
+  if (!root || hasBrowserParserError(xml, xmlDoc)) return xml;
 
   indentElementChildren(root, 0, false);
   return new XMLSerializer().serializeToString(xmlDoc);
 };
 
-export const getParserError = (xml: string): string | null =>
-  getParserErrorFromDocument(getXmlDocument(xml));
+export const getParserError = (xml: string): string | null => {
+  const result = XMLValidator.validate(xml);
+  if (result === true) return null;
+  const { msg, line, col } = result.err;
+  return `${msg} (line ${line}, column ${col})`;
+};
