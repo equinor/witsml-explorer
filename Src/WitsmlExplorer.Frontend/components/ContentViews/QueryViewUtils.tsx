@@ -143,11 +143,48 @@ export const getQueryTemplate = (
 
 const XML_SPACE_NAMESPACE = "http://www.w3.org/XML/1998/namespace";
 
-// DOMParser is stricter than XMLValidator (e.g. undefined entities), so detect
-// a browser-generated parsererror that was not part of the input XML.
-const hasBrowserParserError = (xml: string, xmlDoc: XMLDocument): boolean =>
-  xmlDoc.getElementsByTagName("parsererror").length > 0 &&
-  !/<([\w.-]+:)?parsererror[\s/>]/.test(xml);
+type XmlValidationResult = {
+  document: XMLDocument | null;
+  error: string | null;
+};
+
+let browserParserErrorNamespace: string | null | undefined;
+
+const getBrowserParserErrorNamespace = (): string | null => {
+  if (browserParserErrorNamespace === undefined) {
+    const invalidXml = new DOMParser().parseFromString("<", "application/xml");
+    browserParserErrorNamespace =
+      invalidXml.documentElement?.localName === "parsererror"
+        ? invalidXml.documentElement.namespaceURI
+        : null;
+  }
+  return browserParserErrorNamespace;
+};
+
+const validateXml = (xml: string): XmlValidationResult => {
+  const validationResult = XMLValidator.validate(xml);
+  if (validationResult !== true) {
+    const { msg, line, col } = validationResult.err;
+    return {
+      document: null,
+      error: `${msg} (line ${line}, column ${col})`
+    };
+  }
+
+  const document = new DOMParser().parseFromString(xml, "application/xml");
+  const parserError = document.documentElement;
+  if (
+    parserError?.localName === "parsererror" &&
+    parserError.namespaceURI === getBrowserParserErrorNamespace()
+  ) {
+    return {
+      document: null,
+      error: parserError.textContent?.trim() || "Invalid XML."
+    };
+  }
+
+  return { document, error: null };
+};
 
 const indentElementChildren = (
   element: Element,
@@ -199,19 +236,12 @@ const indentElementChildren = (
 };
 
 export const formatXml = (xml: string): string => {
-  if (getParserError(xml)) return xml;
+  const { document, error } = validateXml(xml);
+  if (error || !document?.documentElement) return xml;
 
-  const xmlDoc = new DOMParser().parseFromString(xml, "application/xml");
-  const root = xmlDoc.documentElement;
-  if (!root || hasBrowserParserError(xml, xmlDoc)) return xml;
-
-  indentElementChildren(root, 0, false);
-  return new XMLSerializer().serializeToString(xmlDoc);
+  indentElementChildren(document.documentElement, 0, false);
+  return new XMLSerializer().serializeToString(document);
 };
 
-export const getParserError = (xml: string): string | null => {
-  const result = XMLValidator.validate(xml);
-  if (result === true) return null;
-  const { msg, line, col } = result.err;
-  return `${msg} (line ${line}, column ${col})`;
-};
+export const getParserError = (xml: string): string | null =>
+  validateXml(xml).error;
