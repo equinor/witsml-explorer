@@ -140,40 +140,65 @@ export const getQueryTemplate = (
   }
 };
 
-export const formatXml = (xml: string) => {
-  //https://stackoverflow.com/questions/376373/pretty-printing-xml-with-javascript
-  const xmlDoc = new DOMParser().parseFromString(xml, "application/xml");
-  const xsltDoc = new DOMParser().parseFromString(
-    [
-      '<xsl:stylesheet xmlns:xsl="http://www.w3.org/1999/XSL/Transform">',
-      '  <xsl:strip-space elements="*"/>',
-      '  <xsl:template match="para[content-style][not(text())]">',
-      '    <xsl:value-of select="normalize-space(.)"/>',
-      "  </xsl:template>",
-      '  <xsl:template match="node()|@*">',
-      '    <xsl:copy><xsl:apply-templates select="node()|@*"/></xsl:copy>',
-      "  </xsl:template>",
-      '  <xsl:output indent="yes"/>',
-      "</xsl:stylesheet>"
-    ].join("\n"),
-    "application/xml"
-  );
+const XML_PARSER_ERROR_NAMESPACE =
+  "http://www.mozilla.org/newlayout/xml/parsererror.xml";
+const XML_SPACE_NAMESPACE = "http://www.w3.org/XML/1998/namespace";
 
-  const xsltProcessor = new XSLTProcessor();
-  xsltProcessor.importStylesheet(xsltDoc);
-  const resultDoc = xsltProcessor.transformToDocument(xmlDoc);
-  return new XMLSerializer().serializeToString(resultDoc);
+const getXmlDocument = (xml: string): XMLDocument =>
+  new DOMParser().parseFromString(xml, "application/xml");
+
+const getParserErrorFromDocument = (xmlDoc: XMLDocument): string | null => {
+  const parserError = xmlDoc
+    .getElementsByTagNameNS(XML_PARSER_ERROR_NAMESPACE, "parsererror")
+    .item(0);
+  return parserError?.textContent?.trim() || null;
 };
 
-export const getParserError = (formattedQuery: string) => {
-  const parserErrorMatch = formattedQuery.match(
-    /<parsererror.*?>[\s\S]*?<\/parsererror>/i
+const indentElementChildren = (
+  element: Element,
+  depth: number,
+  inheritedPreserveSpace: boolean
+) => {
+  const xmlSpace = element.getAttributeNS(XML_SPACE_NAMESPACE, "space");
+  const preserveSpace =
+    xmlSpace === "preserve" ||
+    (xmlSpace !== "default" && inheritedPreserveSpace);
+  const childNodes = Array.from(element.childNodes);
+
+  childNodes
+    .filter((child): child is Element => child.nodeType === Node.ELEMENT_NODE)
+    .forEach((child) => indentElementChildren(child, depth + 1, preserveSpace));
+
+  const containsOnlyMarkup = childNodes.every(
+    (child) =>
+      child.nodeType === Node.ELEMENT_NODE ||
+      child.nodeType === Node.COMMENT_NODE ||
+      child.nodeType === Node.PROCESSING_INSTRUCTION_NODE
   );
-  if (parserErrorMatch) {
-    const errorMatch = parserErrorMatch[0]?.match(/<div.*?>([\s\S]*?)<\/div>/i);
-    if (errorMatch) {
-      return errorMatch[1];
+  if (preserveSpace || !containsOnlyMarkup || childNodes.length === 0) return;
+
+  const document = element.ownerDocument;
+  childNodes.forEach((child, index) => {
+    element.insertBefore(
+      document.createTextNode(`\n${"  ".repeat(depth + 1)}`),
+      child
+    );
+    if (index === childNodes.length - 1) {
+      element.appendChild(document.createTextNode(`\n${"  ".repeat(depth)}`));
     }
-  }
-  return null;
+  });
 };
+
+export const formatXml = (xml: string): string => {
+  const xmlDoc = getXmlDocument(xml);
+  if (getParserErrorFromDocument(xmlDoc)) return xml;
+
+  const root = xmlDoc.documentElement;
+  if (!root) return xml;
+
+  indentElementChildren(root, 0, false);
+  return new XMLSerializer().serializeToString(xmlDoc);
+};
+
+export const getParserError = (xml: string): string | null =>
+  getParserErrorFromDocument(getXmlDocument(xml));
