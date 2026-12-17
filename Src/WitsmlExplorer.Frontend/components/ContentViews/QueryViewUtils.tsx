@@ -154,9 +154,7 @@ const getBrowserParserErrorNamespace = (): string | null => {
   if (browserParserErrorNamespace === undefined) {
     const invalidXml = new DOMParser().parseFromString("<", "application/xml");
     browserParserErrorNamespace =
-      invalidXml.documentElement?.localName === "parsererror"
-        ? invalidXml.documentElement.namespaceURI
-        : null;
+      invalidXml.getElementsByTagName("parsererror")[0]?.namespaceURI ?? null;
   }
   return browserParserErrorNamespace;
 };
@@ -172,11 +170,12 @@ const validateXml = (xml: string): XmlValidationResult => {
   }
 
   const document = new DOMParser().parseFromString(xml, "application/xml");
-  const parserError = document.documentElement;
-  if (
-    parserError?.localName === "parsererror" &&
-    parserError.namespaceURI === getBrowserParserErrorNamespace()
-  ) {
+  const parserErrorNamespace = getBrowserParserErrorNamespace();
+  const parserError =
+    parserErrorNamespace === null
+      ? null
+      : document.getElementsByTagNameNS(parserErrorNamespace, "parsererror")[0];
+  if (parserError) {
     return {
       document: null,
       error: parserError.textContent?.trim() || "Invalid XML."
