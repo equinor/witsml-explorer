@@ -31,13 +31,11 @@ export enum QueryEditorTypes {
 }
 
 type QueryOptionsProps = {
-  onQueryChange: (newValue: string) => void;
   onChangeEditorType: (type: QueryEditorTypes) => void;
   editorType: QueryEditorTypes;
 };
 
 const QueryOptions: FC<QueryOptionsProps> = ({
-  onQueryChange,
   editorType,
   onChangeEditorType
 }) => {
@@ -62,12 +60,9 @@ const QueryOptions: FC<QueryOptionsProps> = ({
   };
 
   const validateAndFormatQuery = (): boolean => {
-    const formattedQuery = formatXml(query);
-    const parserError = getParserError(formattedQuery);
+    const parserError = getParserError(query);
     if (parserError) {
       dispatchQuery({ type: QueryActionType.SetResult, result: parserError });
-    } else if (formattedQuery !== query) {
-      onQueryChange(formattedQuery);
     }
     return !parserError;
   };
@@ -76,26 +71,34 @@ const QueryOptions: FC<QueryOptionsProps> = ({
     const getResult = async (dispatchOperation?: DispatchOperation | null) => {
       dispatchOperation?.({ type: OperationType.HideModal });
       setIsLoading(true);
-      const requestReturnElements =
-        storeFunction === StoreFunction.GetFromStore &&
-        returnElements !== ReturnElements.None
-          ? returnElements
-          : undefined;
-      const startTime = Date.now();
-      let response = await QueryService.postQuery(
-        query,
-        storeFunction,
-        requestReturnElements,
-        optionsIn?.trim()
-      );
-      const endTime = Date.now();
-      if (response.startsWith("<")) {
-        response = formatXml(response);
+      try {
+        const requestReturnElements =
+          storeFunction === StoreFunction.GetFromStore &&
+          returnElements !== ReturnElements.None
+            ? returnElements
+            : undefined;
+        const startTime = Date.now();
+        let response = await QueryService.postQuery(
+          query,
+          storeFunction,
+          requestReturnElements,
+          optionsIn?.trim()
+        );
+        const endTime = Date.now();
+        if (response.startsWith("<")) {
+          response = formatXml(response);
+        }
+        const responseTime = endTime - startTime;
+        dispatchQuery({ type: QueryActionType.SetResult, result: response });
+        dispatchQuery({ type: QueryActionType.SetResponseTime, responseTime });
+      } catch (error) {
+        dispatchQuery({
+          type: QueryActionType.SetResult,
+          result: error instanceof Error ? error.message : String(error)
+        });
+      } finally {
+        setIsLoading(false);
       }
-      const responseTime = endTime - startTime;
-      dispatchQuery({ type: QueryActionType.SetResult, result: response });
-      dispatchQuery({ type: QueryActionType.SetResponseTime, responseTime });
-      setIsLoading(false);
     };
     const isValid = validateAndFormatQuery();
     if (!isValid) return;

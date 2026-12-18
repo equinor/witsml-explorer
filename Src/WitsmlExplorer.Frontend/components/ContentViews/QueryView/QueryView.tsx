@@ -148,7 +148,6 @@ const QueryView = (): React.ReactElement => {
           pr="2px"
         >
           <QueryOptions
-            onQueryChange={onQueryChange}
             onChangeEditorType={setEditorType}
             editorType={editorType}
           />
