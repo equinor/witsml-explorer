@@ -25,5 +25,14 @@
     "allowToChangeInstallationDirectory": true,
     "deleteAppDataOnUninstall": false,
     "createStartMenuShortcut": true
+  },
+  "linux": {
+    "target": ["deb"],
+    "icon": "resources/logo.png",
+    "category": "Development",
+    "maintainer": "Witsml Explorer Team"
+  },
+  "deb": {
+    "artifactName": "WExDesktopInstaller.Linux.x64.${version}.${ext}"
   }
 }

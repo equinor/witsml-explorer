@@ -7,13 +7,14 @@ Witsml Explorer Desktop Edition is an easy-to-install version of Witsml Explorer
 ## Supported operating systems
 
 - Windows 64-bit
+- Linux 64-bit (`.deb`, for Debian and Ubuntu)
 
 <!-- ## Installation guide
 The installer can be downloaded from our [GitHub releases page](https://github.com/equinor/witsml-explorer/releases). Download and run the installer. -->
 
 ## Configuration
 
-A configuration file is created in `%AppData%\Roaming\WEx-Desktop\config.json`. It can be edited to change the API port and the path of logging and database files. You can also enable/disable non-secure connection (enableHttp) to Witsml server.
+A configuration file is created in `%AppData%\Roaming\WEx-Desktop\config.json` (Windows) or `~/.config/WEx-Desktop/config.json` (Linux). It can be edited to change the API port and the path of logging and database files. You can also enable/disable non-secure connection (enableHttp) to Witsml server.
 
 ### Default configuration file
 ```
@@ -57,6 +58,8 @@ yarn electron:dist
 ```
 
 The installer can be found in `Src/WitsmlExplorer.Desktop/dist/WExDesktopInstaller.Windows.x64.<version>.exe`. Run it and follow the instructions.
+
+On Linux, `yarn electron:dist` builds `Src/WitsmlExplorer.Desktop/dist/WExDesktopInstaller.Linux.x64.<version>.deb`. Install it with `sudo apt install ./WExDesktopInstaller.Linux.x64.<version>.deb`.
 
 Run playwright tests:
 ```sh

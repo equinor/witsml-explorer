@@ -15,8 +15,9 @@ jobs:
     name: Release WEx Desktop Installer
     runs-on: ${{ matrix.os }}
     strategy:
+      fail-fast: false
       matrix:
-        os: [windows-latest]
+        os: [windows-latest, ubuntu-latest]
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -41,3 +42,5 @@ jobs:
           files: |
             ./Src/WitsmlExplorer.Desktop/dist/WExDesktopInstaller.Windows.x64*.exe
             ./Src/WitsmlExplorer.Desktop/dist/latest.yml
+            ./Src/WitsmlExplorer.Desktop/dist/WExDesktopInstaller.Linux.x64*.deb
+            ./Src/WitsmlExplorer.Desktop/dist/latest-linux.yml
